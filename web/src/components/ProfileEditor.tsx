@@ -4,7 +4,7 @@ import { api, type Os, type PersonaFormat, type Profile, type Proxy } from '../l
 import { TagInput } from './TagInput.tsx';
 import { Button, ErrorBox, Field, Input, Modal, Select, Textarea } from './ui.tsx';
 
-const OS_OPTIONS: { value: Os; label: string }[] = [
+export const OS_OPTIONS: { value: Os; label: string }[] = [
   { value: 'windows', label: 'Windows' },
   { value: 'macos', label: 'macOS' },
   { value: 'linux', label: 'Linux' },
@@ -24,11 +24,11 @@ export function useProxies() {
 export function ProfileEditor({
   profile,
   onClose,
-  onOpenLogs,
+  onSaved,
 }: {
   profile: Profile | null;
   onClose: () => void;
-  onOpenLogs?: (p: Profile) => void;
+  onSaved?: (p: Profile) => void;
 }) {
   const qc = useQueryClient();
   const editing = profile !== null;
@@ -73,10 +73,12 @@ export function ProfileEditor({
         ? api.patch<Profile>(`/profiles/${profile.id}`, { ...body, row_version: profile.row_version })
         : api.post<Profile>('/profiles', body);
     },
-    onSuccess: () => {
+    onSuccess: (p) => {
       void qc.invalidateQueries({ queryKey: ['profiles'] });
+      void qc.invalidateQueries({ queryKey: ['profile'] });
       void qc.invalidateQueries({ queryKey: ['tags'] });
       onClose();
+      onSaved?.(p);
     },
   });
 
@@ -87,18 +89,6 @@ export function ProfileEditor({
       onClose={onClose}
       footer={
         <>
-          {editing && onOpenLogs && (
-            <Button
-              variant="ghost"
-              className="mr-auto"
-              onClick={() => {
-                onClose();
-                onOpenLogs(profile);
-              }}
-            >
-              Mensajes de la IA ({profile.log_count ?? 0})
-            </Button>
-          )}
           <Button variant="ghost" onClick={onClose}>
             Cancelar
           </Button>

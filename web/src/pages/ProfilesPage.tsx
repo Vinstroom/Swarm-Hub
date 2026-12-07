@@ -1,43 +1,13 @@
 import { useMemo, useState } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { BookmarkPlus, CopyPlus, MessageSquareText, Pencil, Play, Plus, Rocket, Search, Square, Tag as TagIcon, Trash2, Users, X } from 'lucide-react';
 import { api, ApiError, type Profile, type SavedFilter, type Tag } from '../lib/api.ts';
 import { CloneDialog } from '../components/CloneDialog.tsx';
 import { useDialogs } from '../components/dialogs.tsx';
 import { ProfileEditor, useProxies } from '../components/ProfileEditor.tsx';
-import { ProfileLogsModal } from '../components/ProfileLogsModal.tsx';
-import { Button, Empty, ErrorBox, IconButton, Input, Menu, PageHeader, Status, TagChip, cx, timeAgo, useDebounced, type Tone } from '../components/ui.tsx';
-
-const SYNC_STATUS: Partial<Record<Profile['sync_state'], { tone: Tone; label: string }>> = {
-  pending_create: { tone: 'warn', label: 'Creando en Donut…' },
-  pending_update: { tone: 'warn', label: 'Sincronizando…' },
-  pending_delete: { tone: 'warn', label: 'Borrando…' },
-  error: { tone: 'danger', label: 'Error de sincronización' },
-  orphaned: { tone: 'danger', label: 'No existe en Donut' },
-};
-
-const OS_LABEL: Record<string, string> = { windows: 'Windows', macos: 'macOS', linux: 'Linux', android: 'Android', ios: 'iOS' };
-
-function ProfileState({ p }: { p: Profile }) {
-  const sync = SYNC_STATUS[p.sync_state];
-  if (sync) {
-    return (
-      <Status tone={sync.tone} title={p.sync_error ?? undefined}>
-        {sync.label}
-      </Status>
-    );
-  }
-  if (p.session) return <Status tone="accent">Abierto</Status>;
-  if (p.engine.running_in_donut) {
-    return (
-      <Status tone="accent" title="Abierto desde Donut. Pulsa Abrir para registrarlo en el Hub.">
-        Abierto en Donut
-      </Status>
-    );
-  }
-  return <Status tone="neutral">Cerrado</Status>;
-}
+import { OS_LABEL, ProfileState } from '../components/profile.tsx';
+import { Button, Empty, ErrorBox, IconButton, Input, Menu, PageHeader, TagChip, cx, timeAgo, useDebounced } from '../components/ui.tsx';
 
 export function ProfilesPage() {
   const qc = useQueryClient();
@@ -46,9 +16,8 @@ export function ProfilesPage() {
   const [query, setQuery] = useState('');
   const debouncedQuery = useDebounced(query, 250);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [editing, setEditing] = useState<Profile | null | 'new'>(null);
+  const [creating, setCreating] = useState(false);
   const [cloning, setCloning] = useState<Profile | null>(null);
-  const [logsFor, setLogsFor] = useState<Profile | null>(null);
   const [actionError, setActionError] = useState<unknown>(null);
 
   const profilesQ = useQuery({
@@ -129,7 +98,7 @@ export function ProfilesPage() {
         title="Perfiles"
         description="Cada perfil es un navegador aislado de Donut con su propia personalidad para la IA."
         actions={
-          <Button variant="primary" icon={Plus} onClick={() => setEditing('new')}>
+          <Button variant="primary" icon={Plus} onClick={() => setCreating(true)}>
             Nuevo perfil
           </Button>
         }
@@ -254,7 +223,7 @@ export function ProfilesPage() {
                 icon={Users}
                 title="Todavía no hay perfiles"
                 action={
-                  <Button variant="primary" icon={Plus} onClick={() => setEditing('new')}>
+                  <Button variant="primary" icon={Plus} onClick={() => setCreating(true)}>
                     Nuevo perfil
                   </Button>
                 }
@@ -308,9 +277,9 @@ export function ProfilesPage() {
                           />
                         </td>
                         <td className="max-w-xs px-3 py-3">
-                          <button className="text-left font-medium text-fg hover:text-accent" onClick={() => setEditing(p)}>
+                          <Link to={`/perfiles/${p.id}`} className="font-medium text-fg hover:text-accent">
                             {p.name}
-                          </button>
+                          </Link>
                           <div className="truncate text-xs text-fg-subtle" title={p.persona_config}>
                             {p.description || p.persona_config.split('\n')[0] || 'Sin personalidad definida'}
                           </div>
@@ -334,9 +303,9 @@ export function ProfilesPage() {
                         </td>
                         <td className="hidden px-3 py-3 text-right sm:table-cell">
                           {p.log_count ? (
-                            <button className="text-sm text-fg-muted hover:text-accent" onClick={() => setLogsFor(p)}>
+                            <Link to={`/perfiles/${p.id}`} className="text-sm text-fg-muted hover:text-accent">
                               {p.log_count.toLocaleString('es')}
-                            </button>
+                            </Link>
                           ) : (
                             <span className="text-fg-subtle">—</span>
                           )}
@@ -360,8 +329,8 @@ export function ProfilesPage() {
                             )}
                             <Menu
                               items={[
-                                { label: 'Editar', icon: Pencil, onSelect: () => setEditing(p) },
-                                { label: 'Ver mensajes de la IA', icon: MessageSquareText, onSelect: () => setLogsFor(p) },
+                                { label: 'Ver mensajes de la IA', icon: MessageSquareText, onSelect: () => navigate(`/perfiles/${p.id}`) },
+                                { label: 'Editar personalidad', icon: Pencil, onSelect: () => navigate(`/perfiles/${p.id}/personalidad`) },
                                 { label: 'Clonar', icon: CopyPlus, disabled: !p.donut_id, onSelect: () => setCloning(p) },
                                 { label: 'Eliminar', icon: Trash2, danger: true, onSelect: () => void removeProfiles([p.id], `«${p.name}»`) },
                               ]}
@@ -378,9 +347,8 @@ export function ProfilesPage() {
         </section>
       </div>
 
-      {editing && <ProfileEditor profile={editing === 'new' ? null : editing} onClose={() => setEditing(null)} onOpenLogs={(p) => setLogsFor(p)} />}
+      {creating && <ProfileEditor profile={null} onClose={() => setCreating(false)} onSaved={(p) => navigate(`/perfiles/${p.id}/personalidad`)} />}
       {cloning && <CloneDialog profile={cloning} onClose={() => setCloning(null)} />}
-      {logsFor && <ProfileLogsModal profile={logsFor} onClose={() => setLogsFor(null)} />}
     </>
   );
 }

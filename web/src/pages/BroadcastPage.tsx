@@ -267,7 +267,13 @@ function MessageRow({ it, query, focused }: { it: MessageItem; query: string; fo
         title={it.trigger_text ? `Reaccionó a: «${it.trigger_text}»` : undefined}
       >
         <div className="flex flex-wrap items-baseline gap-x-2 text-xs">
-          <span className="font-semibold text-fg">{it.profile_name ?? 'Perfil eliminado'}</span>
+          {it.profile_name ? (
+            <Link to={`/perfiles/${it.profile_id}`} className="font-semibold text-fg hover:text-accent">
+              {it.profile_name}
+            </Link>
+          ) : (
+            <span className="font-semibold text-fg">Perfil eliminado</span>
+          )}
           <span className="text-fg-subtle">{discarded ? 'pensó decir, pero se descartó por repetido' : 'pensó decir'}</span>
         </div>
         <p className={cx('mt-0.5 text-sm', discarded ? 'text-fg-subtle' : 'text-fg')}>

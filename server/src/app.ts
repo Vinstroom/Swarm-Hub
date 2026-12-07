@@ -116,15 +116,27 @@ export async function buildServer(hub: Hub): Promise<FastifyInstance> {
   registerRoutes(app, hub);
 
   // --- UI estática (web/dist) -------------------------------------------------
-  if (fs.existsSync(path.join(cfg.webDist, 'index.html'))) {
-    await app.register(fastifyStatic, { root: cfg.webDist, wildcard: false });
-    app.setNotFoundHandler((req, reply) => {
-      if (req.method === 'GET' && !req.url.startsWith('/api/') && !req.url.startsWith('/cdp/')) {
-        return reply.sendFile('index.html');
-      }
-      return reply.code(404).send({ error: 'not_found', message: 'Ruta no encontrada' });
-    });
-  }
+  // Modo comodín: los archivos se buscan en disco en cada petición, así un `pnpm build` nuevo se sirve sin
+  // reiniciar el Hub (los assets llevan hash en el nombre). Las rutas de la SPA caen en index.html.
+  await app.register(fastifyStatic, {
+    root: cfg.webDist,
+    wildcard: true,
+    logLevel: 'warn',
+    setHeaders: (reply, filePath) => {
+      const rel = path.relative(cfg.webDist, filePath).replaceAll('\\', '/');
+      reply.header('cache-control', rel.startsWith('assets/') ? 'public, max-age=31536000, immutable' : 'no-cache');
+    },
+  });
+  app.setNotFoundHandler((req, reply) => {
+    if (req.method === 'GET' && !req.url.startsWith('/api/') && !req.url.startsWith('/cdp/')) {
+      if (fs.existsSync(path.join(cfg.webDist, 'index.html'))) return reply.sendFile('index.html');
+      return reply
+        .code(503)
+        .type('text/plain; charset=utf-8')
+        .send('La interfaz no está compilada. Ejecuta "pnpm build" y recarga la página.');
+    }
+    return reply.code(404).send({ error: 'not_found', message: 'Ruta no encontrada' });
+  });
 
   return app;
 }

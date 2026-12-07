@@ -8,6 +8,7 @@ import { ChannelsPage } from './pages/ChannelsPage.tsx';
 import { ChannelDetailPage } from './pages/ChannelDetailPage.tsx';
 import { BroadcastPage } from './pages/BroadcastPage.tsx';
 import { ProfilesPage } from './pages/ProfilesPage.tsx';
+import { ProfileDetailPage } from './pages/ProfileDetailPage.tsx';
 import { BrowsersPage } from './pages/BrowsersPage.tsx';
 import { SettingsPage } from './pages/SettingsPage.tsx';
 
@@ -36,6 +37,7 @@ export function App() {
         <Route path="canales/:id/transmisiones/:bid" element={<BroadcastPage />} />
         <Route path="canales/:id/*" element={<ChannelDetailPage />} />
         <Route path="perfiles" element={<ProfilesPage />} />
+        <Route path="perfiles/:id/*" element={<ProfileDetailPage />} />
         <Route path="navegadores/*" element={<BrowsersPage />} />
         <Route path="ajustes" element={<SettingsPage />} />
         <Route path="*" element={<Navigate to="/canales" replace />} />

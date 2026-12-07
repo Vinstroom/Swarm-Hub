@@ -20,10 +20,10 @@ export function useHubEvents(qc: QueryClient) {
       timer ??= window.setTimeout(flush, 250);
     };
 
-    es.addEventListener('profiles.changed', () => mark('profiles', 'tags'));
+    es.addEventListener('profiles.changed', () => mark('profiles', 'profile', 'tags'));
     es.addEventListener('tags.changed', () => mark('tags', 'profiles'));
-    es.addEventListener('session.started', () => mark('sessions', 'profiles', 'health'));
-    es.addEventListener('session.ended', () => mark('sessions', 'profiles', 'health', 'batches', 'batch'));
+    es.addEventListener('session.started', () => mark('sessions', 'profiles', 'profile', 'health'));
+    es.addEventListener('session.ended', () => mark('sessions', 'profiles', 'profile', 'health', 'batches', 'batch'));
     es.addEventListener('batch.updated', () => mark('batches', 'batch'));
     es.addEventListener('profile.log', () => mark('profile-logs', 'profiles'));
     es.addEventListener('engine.health', () => mark('health', 'profiles'));

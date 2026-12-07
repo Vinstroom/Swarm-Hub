@@ -71,18 +71,21 @@ export function IconButton({
 // ---------------------------------------------------------------------------
 
 const inputBase =
-  'w-full rounded-md border border-line-strong bg-raised px-3 text-sm text-fg placeholder:text-fg-subtle focus:border-accent focus:outline-none disabled:opacity-50';
+  'rounded-md border border-line-strong bg-raised px-3 text-sm text-fg placeholder:text-fg-subtle focus:border-accent focus:outline-none disabled:opacity-50';
+
+/** Ancho completo salvo que el llamador indique uno propio (w-…). */
+const width = (className?: string) => (className && /(^|\s)w-/.test(className) ? null : 'w-full');
 
 export function Input(props: React.InputHTMLAttributes<HTMLInputElement>) {
-  return <input {...props} className={cx(inputBase, 'h-9', props.className)} />;
+  return <input {...props} className={cx(inputBase, width(props.className), 'h-9', props.className)} />;
 }
 
 export function Textarea(props: React.TextareaHTMLAttributes<HTMLTextAreaElement>) {
-  return <textarea {...props} className={cx(inputBase, 'py-2', props.className)} />;
+  return <textarea {...props} className={cx(inputBase, width(props.className), 'py-2', props.className)} />;
 }
 
 export function Select(props: React.SelectHTMLAttributes<HTMLSelectElement>) {
-  return <select {...props} className={cx(inputBase, 'h-9', props.className)} />;
+  return <select {...props} className={cx(inputBase, width(props.className), 'h-9', props.className)} />;
 }
 
 export function Field({
