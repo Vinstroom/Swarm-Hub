@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Swarm Agents</title>
+<style>
+  :root {
+    --bg: #0b0b0e; --panel: #131318; --line: #24242c; --text: #e4e4e7; --muted: #8b8b96; --dim: #5b5b66;
+    --green: #34d399; --amber: #fbbf24; --red: #f87171; --blue: #60a5fa; --violet: #a78bfa;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, "Segoe UI", sans-serif; }
+  header { display: flex; flex-wrap: wrap; gap: 8px 22px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--bg); z-index: 2; }
+  header h1 { font-size: 15px; margin: 0; }
+  .stat { color: var(--muted); font-size: 12px; } .stat b { color: var(--text); font-weight: 600; }
+  .pill { font-size: 11px; padding: 2px 8px; border-radius: 99px; border: 1px solid var(--line); }
+  .ok { color: var(--green); border-color: #1d4d3c; } .bad { color: var(--red); border-color: #5b2323; }
+  main { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) minmax(0, 1fr); gap: 12px; padding: 12px 16px; height: calc(100vh - 52px); }
+  @media (max-width: 1100px) { main { grid-template-columns: 1fr; height: auto; } }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; display: flex; flex-direction: column; min-height: 0; }
+  section h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0; padding: 10px 12px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; }
+  .scroll { overflow-y: auto; padding: 8px 12px; flex: 1; min-height: 240px; }
+  .msg { padding: 6px 0; border-bottom: 1px dashed #1c1c22; }
+  .msg .who { font-weight: 600; margin-right: 6px; } .msg .who.bot::before { content: "🤖 "; }
+  .msg .meta { color: var(--dim); font-size: 11px; margin-top: 2px; }
+  .msg.you .who { color: var(--blue); }
+  .typing { color: var(--muted); font-style: italic; font-size: 12px; padding: 4px 0; }
+  form { display: flex; gap: 6px; padding: 10px 12px; border-top: 1px solid var(--line); }
+  input, select, button { background: #0e0e12; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; font: inherit; }
+  input[type=text] { flex: 1; min-width: 0; }
+  button { cursor: pointer; } button:hover { border-color: #3a3a46; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  td, th { padding: 6px 4px; border-bottom: 1px solid #1c1c22; text-align: left; vertical-align: middle; }
+  th { color: var(--dim); font-weight: 500; font-size: 11px; }
+  .bar { height: 4px; background: #222; border-radius: 4px; overflow: hidden; margin-top: 3px; width: 90px; }
+  .bar > i { display: block; height: 100%; background: var(--amber); }
+  .reason { font-family: ui-monospace, Consolas, monospace; font-size: 11px; padding: 1px 6px; border-radius: 4px; background: #1c1c22; }
+  .r-emitted { color: var(--green); } .r-respond, .r-generating { color: var(--blue); } .r-silent_roll { color: var(--dim); }
+  .r-cooldown, .r-busy, .r-event_full { color: var(--muted); } .r-global_limit { color: var(--amber); }
+  .r-duplicate, .r-llm_declined { color: var(--violet); } .r-llm_error, .r-error { color: var(--red); }
+  .dec { padding: 4px 0; border-bottom: 1px solid #18181d; font-size: 12px; }
+  .dec .t { color: var(--dim); font-family: ui-monospace, Consolas, monospace; font-size: 11px; }
+  .muted { color: var(--muted); } .small { font-size: 11px; }
+  label.f { font-size: 12px; color: var(--muted); display: flex; gap: 4px; align-items: center; }
+  .toggle { accent-color: var(--green); }
+</style>
+</head>
+<body>
+<header>
+  <h1>🤖 Swarm Agents</h1>
+  <span class="stat">LLM <b id="llm">—</b></span>
+  <span class="stat">Respuestas/min <b id="rpm">—</b></span>
+  <span class="stat">Disparadores <b id="trig">0</b></span>
+  <span id="listen" class="pill">Listen —</span>
+  <span id="ws" class="pill bad">desconectado</span>
+</header>
+<main>
+  <section>
+    <h2>Chat <span class="muted small">los mensajes aparecen tras su delay_ms</span></h2>
+    <div class="scroll" id="chat"></div>
+    <div id="typing" class="typing" style="padding: 0 12px 6px"></div>
+    <form id="say">
+      <input type="text" id="sayText" placeholder="Escribe como usuario del chat (menciona a un bot para llamarlo)…" autocomplete="off" />
+      <select id="sayKind" title="tipo de evento"><option value="event">chat</option><option value="transcript">voz</option></select>
+      <button>Enviar</button>
+    </form>
+  </section>
+  <section>
+    <h2>Agentes <span class="muted small" id="settings"></span></h2>
+    <div class="scroll">
+      <table>
+        <thead><tr><th></th><th>Agente</th><th>Particip.</th><th>Cooldown</th><th>Emitidos</th><th>Último</th><th></th></tr></thead>
+        <tbody id="agents"></tbody>
+      </table>
+      <p class="muted small" style="margin-top:14px">Cada agente tiene su propio <code>system_prompt</code> (ver <code>agents/personas/*.yaml</code> o <code>GET /api/v1/agents</code>).</p>
+    </div>
+  </section>
+  <section>
+    <h2>Decisiones <label class="f"><input type="checkbox" id="hideSilent" class="toggle" checked /> ocultar silent_roll/cooldown</label></h2>
+    <div class="scroll" id="decisions"></div>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const hhmmss = (d) => new Date(d).toLocaleTimeString();
+const typing = new Map();
+
+function addChat(html, cls = "") {
+  const div = document.createElement("div");
+  div.className = "msg " + cls;
+  div.innerHTML = html;
+  const box = $("chat");
+  const stick = box.scrollTop + box.clientHeight >= box.scrollHeight - 30;
+  box.appendChild(div);
+  while (box.children.length > 300) box.firstChild.remove();
+  if (stick) box.scrollTop = box.scrollHeight;
+}
+
+function renderTyping() {
+  const names = [...typing.values()];
+  $("typing").textContent = names.length ? `${names.join(", ")} ${names.length > 1 ? "están" : "está"} escribiendo…` : "";
+}
+
+function onOutput(o) {
+  typing.set(o.id, o.display_name);
+  renderTyping();
+  const wait = Math.max(0, new Date(o.deliver_at) - Date.now());
+  setTimeout(() => {
+    typing.delete(o.id);
+    renderTyping();
+    addChat(`<span class="who bot">${esc(o.display_name)}</span>${esc(o.text)}
+      <div class="meta">${hhmmss(o.deliver_at)} · delay ${(o.delay_ms / 1000).toFixed(1)} s · p=${o.decision.p} roll=${o.decision.roll}${o.decision.mentioned ? " · mencionado" : ""}${o.decision.attempts > 1 ? " · reintento anti-duplicado" : ""} · ${o.llm.latency_ms} ms LLM · ↳ «${esc(o.trigger.text.slice(0, 70))}»</div>`);
+  }, wait);
+}
+
+function onDecision(d) {
+  if ($("hideSilent").checked && ["silent_roll", "cooldown", "busy", "respond"].includes(d.reason)) return;
+  const div = document.createElement("div");
+  div.className = "dec";
+  const extra = d.reason === "cooldown" ? ` ${d.remaining_s}s` : d.reason === "duplicate" ? ` ≈ «${esc((d.similar_to || "").slice(0, 40))}» (${d.rule} ${d.score})` : d.error ? ` ${esc(d.error.slice(0, 80))}` : d.p != null ? ` p=${d.p} roll=${d.roll}` : "";
+  div.innerHTML = `<span class="t">${hhmmss(d.at)}</span> <b>${esc(d.display_name)}</b> <span class="reason r-${d.reason}">${d.reason}</span><span class="muted">${extra}</span>`;
+  const box = $("decisions");
+  box.prepend(div);
+  while (box.children.length > 400) box.lastChild.remove();
+}
+
+function onState(s) {
+  $("llm").textContent = `${s.llm.provider} · ${s.llm.model}`;
+  $("rpm").textContent = `${s.global.used_last_minute}/${s.global.rpm_limit}`;
+  $("trig").textContent = s.global.triggers_seen;
+  $("settings").textContent = `máx ${s.settings.max_responders_per_event}/evento · ${s.settings.global_rpm}/min`;
+  const l = $("listen");
+  l.textContent = s.listen.url ? (s.listen.connected ? "Listen conectado" : "Listen desconectado") : "Listen —";
+  l.className = "pill " + (s.listen.connected ? "ok" : "bad");
+  l.title = s.listen.last_error || s.listen.url || "";
+  $("agents").innerHTML = s.agents.map((a) => {
+    const cd = a.cooldown_remaining_s;
+    return `<tr>
+      <td><input type="checkbox" class="toggle" ${a.enabled ? "checked" : ""} data-toggle="${a.agent_id}" title="activar/desactivar" /></td>
+      <td><b>${esc(a.display_name)}</b>${a.busy ? ' <span class="reason r-generating">generando</span>' : ""}</td>
+      <td>${a.participation_rate}%</td>
+      <td>${cd > 0 ? `${cd.toFixed(0)} s<div class="bar"><i style="width:${Math.min(100, (cd / 300) * 100)}%"></i></div>` : '<span class="muted">listo</span>'}</td>
+      <td>${a.emitted}</td>
+      <td>${a.last_reason ? `<span class="reason r-${a.last_reason}">${a.last_reason}</span>` : ""}</td>
+      <td><button data-reset="${a.agent_id}" title="quitar cooldown">↺</button></td>
+    </tr>`;
+  }).join("");
+}
+
+document.addEventListener("click", async (e) => {
+  const id = e.target.dataset.reset;
+  if (id) await fetch(`/api/v1/agents/${id}/reset-cooldown`, { method: "POST" });
+});
+document.addEventListener("change", async (e) => {
+  const id = e.target.dataset.toggle;
+  if (id) await fetch(`/api/v1/agents/${id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled: e.target.checked }) });
+});
+
+$("say").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const text = $("sayText").value.trim();
+  if (!text) return;
+  const kind = $("sayKind").value;
+  $("sayText").value = "";
+  addChat(`<span class="who">${kind === "transcript" ? "🎙️ voz" : "tú"}</span>${esc(text)}`, "you");
+  await fetch("/api/v1/events", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, kind, stream_id: "manual" }) });
+});
+
+(async function history() {
+  try {
+    const outs = await (await fetch("/api/v1/outputs?limit=30")).json();
+    for (const o of outs.reverse()) addChat(`<span class="who bot">${esc(o.display_name)}</span>${esc(o.text)}<div class="meta">${hhmmss(o.deliver_at)} · historial</div>`);
+  } catch {}
+})();
+
+function connect() {
+  const ws = new WebSocket(`ws://${location.host}/ws`);
+  ws.onopen = () => { $("ws").textContent = "en vivo"; $("ws").className = "pill ok"; };
+  ws.onclose = () => { $("ws").textContent = "desconectado"; $("ws").className = "pill bad"; setTimeout(connect, 1500); };
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.type === "agent.output") onOutput(m);
+    else if (m.type === "agent.decision") onDecision(m);
+    else if (m.type === "agents.state") onState(m);
+  };
+}
+connect();
+</script>
+</body>
+</html>

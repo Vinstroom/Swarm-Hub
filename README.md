@@ -1,0 +1,105 @@
+# Swarm Hub
+
+Orquestador **local** de perfiles de navegador aislados (QA y gestión multi‑cuenta) sobre
+[Donut Browser](https://github.com/donutbrowser/donutbrowser). Todo corre en tu máquina: SQLite local, API en `127.0.0.1`.
+
+- **Perfiles**: crear, editar, clonar y eliminar. Cada perfil tiene tags y un campo de persona/configuración en texto libre (texto, Markdown, JSON o YAML).
+- **Filtro avanzado**: `qa geo:es (android OR ios) -banned "checkout" is:running`.
+- **Batch Launcher**: lanzamiento escalonado con delay + jitter y control de admisión por concurrencia, CPU, RAM y límite global. Se puede pausar, reanudar o cancelar, y reintenta si algo falla.
+- **Gateway CDP**: cada instancia abierta queda expuesta en `ws://127.0.0.1:8790/cdp/<session_id>` para Playwright, Puppeteer o tus propios servicios. La lista está en `GET /api/v1/sessions`.
+- **Sincronización con Donut**: los cambios hechos desde la UI de Donut se adoptan en el Hub y los perfiles creados allí se importan. Si Donut está cerrado, las operaciones quedan pendientes y se reintentan.
+
+Arquitectura y decisiones: [`docs/architecture.md`](docs/architecture.md).
+
+El repo incluye además **[Swarm Listen](listen/README.md)** (fase 2): transcripción en vivo de streams (HLS/RTMP,
+Twitch, YouTube…) en la GPU local, con contexto rodante y bus pub/sub por WebSocket o Redis. Es un servicio Python
+independiente en `listen/`, en el puerto 8791.
+
+Y **[Swarm Agents](agents/README.md)** (fase 3): personas sintéticas, siempre identificadas como `Bot - Nombre` y
+cada una con su propio `system_prompt`, que reaccionan a la transcripción y al chat de Listen. Deciden de forma
+probabilística, con cooldowns aleatorios, límite global y anti-duplicación, generan con Mistral y emiten
+`{agent_id, text, delay_ms}` a una cola local. Puerto 8792.
+
+## Requisitos
+
+- Node.js ≥ 24 (probado con 25). Usa `node:sqlite` y ejecuta TypeScript sin compilar.
+- pnpm 10.
+- Donut Browser con la API local activada. Para desarrollar sin Donut, usa el simulador incluido (ver abajo).
+
+## Puesta en marcha
+
+```bash
+pnpm install
+cp .env.example .env        # ajusta DONUT_URL / DONUT_TOKEN
+pnpm build                  # compila la UI (web/dist), que sirve el propio Hub
+pnpm start                  # → http://127.0.0.1:8790
+```
+
+### Conectar con Donut real
+
+1. En Donut, activa la API local, acepta los términos de Wayfern y copia el token.
+2. En `.env` pon `DONUT_URL=http://127.0.0.1:10108` y `DONUT_TOKEN=<token>`. También puedes configurarlos en la pestaña **Ajustes** de la UI.
+3. Al arrancar, el Hub importa los perfiles que ya existan en Donut.
+
+### Desarrollo sin Donut (simulador)
+
+```bash
+pnpm mock:donut             # API compatible en :10109, token "dev-token"; lanza Chrome/Edge real
+pnpm dev                    # Hub en :8790 (watch) + Vite en :5173 con proxy
+```
+
+El simulador **no falsifica fingerprints**. Solo aísla un `user-data-dir` por perfil y expone CDP real.
+Con `MOCK_FAKE_BROWSER=1` usa un navegador CDP falso, sin ventanas.
+
+## Uso desde otros servicios
+
+```js
+import { chromium } from 'playwright';
+
+const sessions = await fetch('http://127.0.0.1:8790/api/v1/sessions?q=geo:es').then((r) => r.json());
+for (const s of sessions) {
+  const browser = await chromium.connectOverCDP(s.cdp.ws_url);
+  // s.profile_name, s.tags, s.cdp.direct.port …
+}
+```
+
+Para leer la persona de un perfil: `GET /api/v1/profiles/<profile_id>` → `persona_config`. Los eventos en vivo
+(`session.started`, `session.ended`, `batch.updated`…) están en `GET /api/v1/events` (SSE).
+
+### Endpoints principales
+
+| | |
+|---|---|
+| `GET/POST /api/v1/profiles` · `GET/PATCH/DELETE /api/v1/profiles/:id` | CRUD (`?q=` filtro textual; `row_version` o `If-Match` para concurrencia) |
+| `POST /api/v1/profiles/:id/clone` | `{name, fingerprint: new\|same, proxy: none\|same\|{proxy_id}, copy_storage, copy_tags, copy_persona}` |
+| `POST /api/v1/profiles/bulk` | `{ids\|filter, add_tags, remove_tags, delete}` |
+| `POST /api/v1/profiles/:id/launch` · `/stop` | Lanzamiento individual |
+| `GET/POST/PATCH/DELETE /api/v1/tags` | Catálogo de tags (color, descripción). Renombrar re‑espeja a Donut |
+| `POST /api/v1/batches` · `/batches/preview` | Lotes escalonados (`stagger_ms`, `jitter_ms`, `max_concurrency`, `cpu_ceiling_pct`, `mem_floor_mb`…) |
+| `POST /api/v1/batches/:id/pause\|resume\|cancel\|stop-all` | Control de lotes |
+| `GET /api/v1/sessions` · `WS /cdp/:session_id` | Registro CDP y gateway |
+| `GET /api/v1/health` · `PUT /api/v1/settings` | Estado y ajustes |
+
+## Seguridad
+
+Los navegadores que lanzas corren en la misma máquina que el Hub. Para que una página web cualquiera no pueda
+controlarlos, el Hub:
+
+- rechaza cabeceras `Host` que no sean loopback (protección contra DNS rebinding);
+- rechaza `Origin` ajenos, también en los upgrades WebSocket;
+- nunca expone los puertos CDP fuera de `127.0.0.1`.
+
+Si necesitas acceder desde Docker u otra interfaz, define `HUB_TOKEN`. Sin token, el Hub se niega a escuchar
+fuera de loopback.
+
+## Tests
+
+```bash
+pnpm test        # parser/compilador de filtros + E2E completo contra el simulador (navegador CDP falso)
+pnpm typecheck
+```
+
+## Licencias
+
+Donut Browser es AGPL‑3.0 y Wayfern tiene sus propios términos. Swarm Hub solo habla con Donut por su API HTTP
+local y no incluye ni modifica su código.

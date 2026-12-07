@@ -1,0 +1,87 @@
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, fields, replace
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+AGENTS_DIR = Path(__file__).resolve().parents[2]
+REPO_DIR = AGENTS_DIR.parent
+
+
+@dataclass(frozen=True)
+class Settings:
+    host: str = "127.0.0.1"
+    port: int = 8792
+    token: str | None = None
+    data_dir: Path = AGENTS_DIR / "data"
+    personas_dir: Path = AGENTS_DIR / "personas"
+    allowed_origins: tuple[str, ...] = ("http://127.0.0.1:8790", "http://localhost:8790", "http://127.0.0.1:5173", "http://localhost:5173")
+
+    # LLM
+    llm: str = "mistral"  # mistral | fake
+    model: str = "deepseek-v4.1-flash"
+    mistral_api_key: str | None = None
+    mistral_base_url: str = "https://api.mistral.ai/v1"
+    llm_timeout_s: float = 20.0
+    max_concurrent_llm: int = 4
+    validate_model: bool = True
+
+    # Control de flujo
+    global_rpm: int = 6
+    max_responders_per_event: int = 2
+    pile_on_window_s: float = 8.0
+    pile_on_factor: float = 0.5
+    min_trigger_words: int = 3
+    trigger_sources: tuple[str, ...] = ("chat", "external")
+    bots_trigger_bots: bool = False
+
+    # Anti-duplicación
+    dedup_size: int = 50
+    dedup_threshold: float = 0.55
+    dedup_self_threshold: float = 0.40
+    dedup_opener_window: int = 8
+
+    # Contexto
+    context_seconds: float = 120.0
+    context_max_chars: int = 3000
+
+    # Entrada (Listen) y salida
+    listen_url: str | None = "http://127.0.0.1:8791"
+    listen_streams: str = "*"
+    feedback_to_listen: bool = True
+    redis_url: str | None = None
+    output_jsonl: Path | None = None
+    output_stream_maxlen: int = 10_000
+
+    @property
+    def db_path(self) -> Path:
+        return self.data_dir / "agents.db"
+
+
+def load_settings(**overrides) -> Settings:
+    """AGENTS_<CAMPO> para cualquier campo (p. ej. AGENTS_GLOBAL_RPM=10). MISTRAL_API_KEY también sin prefijo."""
+    load_dotenv(REPO_DIR / ".env", override=False)
+    load_dotenv(AGENTS_DIR / ".env", override=False)
+    values: dict = {}
+    for f in fields(Settings):
+        raw = os.environ.get(f"AGENTS_{f.name.upper()}")
+        if f.name == "mistral_api_key":
+            raw = raw or os.environ.get("MISTRAL_API_KEY")
+        if raw is None or raw == "":
+            continue
+        t = f.type
+        if t in ("Path", "Path | None"):
+            values[f.name] = Path(raw).resolve()
+        elif t == "tuple[str, ...]":
+            values[f.name] = tuple(x.strip() for x in raw.split(",") if x.strip())
+        elif t == "bool":
+            values[f.name] = raw.lower() in ("1", "true", "yes", "si", "sí")
+        elif t == "int":
+            values[f.name] = int(raw)
+        elif t == "float":
+            values[f.name] = float(raw)
+        else:
+            values[f.name] = raw
+    return replace(Settings(**values), **overrides)
