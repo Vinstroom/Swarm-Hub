@@ -195,13 +195,41 @@ export function registerRoutes(app: FastifyInstance, hub: Hub) {
   });
   app.post('/api/v1/channels/:id/listen', async (req) => {
     const { id } = IdParams.parse(req.params);
-    const body = z.strictObject({ profile_ids: z.array(z.string()).max(500).optional() }).parse(req.body ?? {});
-    await swarm.startChannel(id, body.profile_ids);
-    return channelDto(id);
+    const body = z
+      .strictObject({ profile_ids: z.array(z.string()).max(500).optional(), open_browsers: z.boolean().default(false) })
+      .parse(req.body ?? {});
+    const c = await swarm.startChannel(id, body.profile_ids);
+
+    // "También abrir navegadores": un lote escalonado con los perfiles asignados, abiertos en la URL del canal.
+    let browsersError: string | null = null;
+    if (body.open_browsers) {
+      const ids = channels.dto(c).profile_ids;
+      try {
+        if (!ids.length) throw new HubError(400, 'no_profiles', 'Asigna perfiles al canal para abrir sus navegadores');
+        const batch = await launcher.createBatch(
+          BatchCreateInput.parse({
+            name: `Canal ${c.name}`,
+            filter: { ids },
+            target_url: /^https?:\/\//i.test(c.url) ? c.url : null,
+          }),
+        );
+        channels.setBrowserBatch(id, batch.id);
+      } catch (err) {
+        browsersError = err instanceof Error ? err.message : String(err);
+      }
+    }
+    return { ...(await channelDto(id)), browsers_error: browsersError };
   });
   app.post('/api/v1/channels/:id/stop', async (req) => {
     const { id } = IdParams.parse(req.params);
+    const body = z.strictObject({ close_browsers: z.boolean().default(true) }).parse(req.body ?? {});
     await swarm.stopChannel(id);
+    const batchId = channels.row(id).browser_batch_id;
+    if (body.close_browsers && batchId) {
+      await launcher.cancel(batchId).catch(() => {});
+      await launcher.stopAll(batchId).catch(() => {});
+      channels.setBrowserBatch(id, null);
+    }
     return channelDto(id);
   });
   app.get('/api/v1/channels/:id/broadcasts', async (req) =>

@@ -301,6 +301,33 @@ describe('Canales E2E (Listen y Agents falsos)', () => {
     await api('POST', `/api/v1/channels/${ch.id}/stop`);
   });
 
+  test('escuchar y además abrir navegadores en la URL del canal; detener los cierra', async () => {
+    const p = (await api('POST', '/api/v1/profiles', { name: 'Navegante', persona_config: 'Bot - Navegante' })).body;
+    await waitFor(async () => (await api('GET', `/api/v1/profiles/${p.id}`)).body.donut_id);
+    const ch = (await api('POST', '/api/v1/channels', { url: 'https://kick.com/canal', profile_ids: [p.id] })).body;
+
+    const res = await api('POST', `/api/v1/channels/${ch.id}/listen`, { open_browsers: true });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(res.body.browsers_error, null);
+    const batchId = res.body.browsers.batch_id;
+    const batch = (await api('GET', `/api/v1/batches/${batchId}`)).body;
+    assert.equal(batch.target_url, 'https://kick.com/canal');
+    assert.equal(batch.swarm, null, 'la escucha la lleva el canal, no el lote');
+    await waitFor(async () => (await api('GET', `/api/v1/channels/${ch.id}`)).body.browsers?.open === 1, 15_000);
+
+    const stopped = (await api('POST', `/api/v1/channels/${ch.id}/stop`, {})).body;
+    assert.equal(stopped.listen_state, 'idle');
+    assert.equal(stopped.browsers, null);
+    await waitFor(async () => (await api<any[]>('GET', '/api/v1/sessions?status=active')).body.every((s) => s.profile_id !== p.id));
+
+    // sin perfiles asignados: la escucha arranca igual, con aviso sobre los navegadores
+    const ch2 = (await api('POST', '/api/v1/channels', { url: 'https://kick.com/otro' })).body;
+    const res2 = await api('POST', `/api/v1/channels/${ch2.id}/listen`, { open_browsers: true });
+    assert.equal(res2.body.listen_state, 'listening');
+    assert.match(res2.body.browsers_error, /Asigna perfiles/);
+    await api('POST', `/api/v1/channels/${ch2.id}/stop`, {});
+  });
+
   test('lotes con escucha quedan registrados como canal', async () => {
     await api('POST', '/api/v1/profiles', { name: 'Oyente', tags: ['radio'], persona_config: 'Bot - Oyente' });
     const batch = await api('POST', '/api/v1/batches', {

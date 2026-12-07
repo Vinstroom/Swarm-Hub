@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link } from 'react-router';
 import { api, ApiError, type Batch, type Profile } from '../lib/api.ts';
 import { ChevronRight, Pause, Play, Rocket, Square, Trash2, X } from 'lucide-react';
 import { Badge, Button, Checkbox, Empty, ErrorBox, Field, Input, Segmented, Select, TagChip, cx, timeAgo, useDebounced } from '../components/ui.tsx';
@@ -69,9 +70,6 @@ export function LauncherPage({ preset, clearPreset }: { preset: LaunchPreset | n
   const [url, setUrl] = useState('');
   const [headless, setHeadless] = useState(false);
   const [onExisting, setOnExisting] = useState<'attach' | 'skip' | 'restart'>('attach');
-  const [swarmEnabled, setSwarmEnabled] = useState(false);
-  const [swarmMode, setSwarmMode] = useState<'logs_only' | 'browser_and_logs'>('logs_only');
-  const [streamUrl, setStreamUrl] = useState('');
   const [nums, setNums] = useState(DEFAULTS);
 
   useEffect(() => {
@@ -93,7 +91,6 @@ export function LauncherPage({ preset, clearPreset }: { preset: LaunchPreset | n
   });
 
   const allProfiles = profilesQ.data?.items ?? [];
-  const logsOnly = swarmEnabled && swarmMode === 'logs_only';
   const visibleProfiles = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return allProfiles;
@@ -106,9 +103,9 @@ export function LauncherPage({ preset, clearPreset }: { preset: LaunchPreset | n
   }, [allProfiles, search]);
 
   const eligibleSelectedIds = useMemo(() => {
-    const valid = new Set(allProfiles.filter((p) => logsOnly || !!p.donut_id).map((p) => p.id));
+    const valid = new Set(allProfiles.filter((p) => !!p.donut_id).map((p) => p.id));
     return [...selectedIds].filter((id) => valid.has(id));
-  }, [allProfiles, selectedIds, logsOnly]);
+  }, [allProfiles, selectedIds]);
 
   const filter = preset ? preset.filter : pickMode === 'list' ? { ids: eligibleSelectedIds } : query;
   const debouncedFilter = useDebounced(filter, 200);
@@ -130,15 +127,6 @@ export function LauncherPage({ preset, clearPreset }: { preset: LaunchPreset | n
         headless,
         on_existing: onExisting,
         ...nums,
-        ...(swarmEnabled
-          ? {
-              swarm: {
-                enabled: true,
-                mode: swarmMode,
-                stream_url: streamUrl.trim() || null,
-              },
-            }
-          : {}),
       }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['batches'] });
@@ -202,7 +190,7 @@ export function LauncherPage({ preset, clearPreset }: { preset: LaunchPreset | n
                       size="sm"
                       variant="ghost"
                       type="button"
-                      onClick={() => setSelectedIds(new Set(visibleProfiles.filter((p) => logsOnly || !!p.donut_id).map((p) => p.id)))}
+                      onClick={() => setSelectedIds(new Set(visibleProfiles.filter((p) => !!p.donut_id).map((p) => p.id)))}
                     >
                       Todos
                     </Button>
@@ -218,7 +206,7 @@ export function LauncherPage({ preset, clearPreset }: { preset: LaunchPreset | n
                       </div>
                     ) : (
                       visibleProfiles.map((p) => {
-                        const disabled = !logsOnly && !p.donut_id;
+                        const disabled = !p.donut_id;
                         const checked = selectedIds.has(p.id);
                         return (
                           <label
@@ -271,72 +259,49 @@ export function LauncherPage({ preset, clearPreset }: { preset: LaunchPreset | n
             <Input value={name} onChange={(e) => setName(e.target.value)} />
           </Field>
 
-          <div className="grid gap-3 rounded-md border border-line p-3">
-            <Checkbox
-              label="Escuchar un canal y registrar lo que diría la IA"
-              hint="Lo escuchado queda guardado en Canales."
-              checked={swarmEnabled}
-              onChange={setSwarmEnabled}
-            />
-            {swarmEnabled && (
-              <>
-                <Field label="Modo">
-                  <Select value={swarmMode} onChange={(e) => setSwarmMode(e.target.value as typeof swarmMode)}>
-                    <option value="logs_only">Solo escuchar, sin abrir navegadores</option>
-                    <option value="browser_and_logs">Abrir navegadores y escuchar</option>
-                  </Select>
-                </Field>
-                <Field label="URL del canal a escuchar" hint="Si la dejas vacía, se escucha la URL que abrirán.">
-                  <Input value={streamUrl} onChange={(e) => setStreamUrl(e.target.value)} placeholder="https://www.twitch.tv/…" />
-                </Field>
-              </>
-            )}
+          <div className="grid grid-cols-2 gap-4">
+            <Field label="Si ya está abierto">
+              <Select value={onExisting} onChange={(e) => setOnExisting(e.target.value as typeof onExisting)}>
+                <option value="attach">Reutilizarlo</option>
+                <option value="skip">Saltarlo</option>
+                <option value="restart">Reiniciarlo</option>
+              </Select>
+            </Field>
+            <div className="flex items-end pb-2">
+              <Checkbox label="Sin ventana (headless)" checked={headless} onChange={setHeadless} />
+            </div>
           </div>
+          <details className="group rounded-md border border-line">
+            <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2.5 text-sm font-medium text-fg-muted hover:text-fg">
+              <ChevronRight className="h-4 w-4 transition-transform group-open:rotate-90" aria-hidden />
+              Opciones avanzadas
+              <span className="ml-auto text-xs font-normal text-fg-subtle">
+                cada {nums.stagger_ms / 1000} s · máx. {nums.max_concurrency} a la vez
+              </span>
+            </summary>
+            <div className="grid grid-cols-2 gap-4 border-t border-line p-3">
+              {num('stagger_ms', 'Espera entre aperturas (ms)', undefined, 500)}
+              {num('jitter_ms', 'Variación aleatoria ± (ms)', undefined, 250)}
+              {num('max_concurrency', 'Máx. abiertos del lote')}
+              {num('max_starting', 'Arranques simultáneos')}
+              {num('cpu_ceiling_pct', 'Pausar si la CPU supera (%)')}
+              {num('mem_floor_mb', 'Pausar si quedan menos de (MB)', undefined, 256)}
+              {num('est_mem_per_instance_mb', 'RAM estimada por navegador (MB)', undefined, 50)}
+              {num('ready_timeout_ms', 'Tiempo máx. de arranque (ms)', undefined, 1000)}
+              {num('max_attempts', 'Intentos por perfil')}
+            </div>
+          </details>
 
-          {(!swarmEnabled || swarmMode === 'browser_and_logs') && (
-            <>
-              <div className="grid grid-cols-2 gap-4">
-                <Field label="Si ya está abierto">
-                  <Select value={onExisting} onChange={(e) => setOnExisting(e.target.value as typeof onExisting)}>
-                    <option value="attach">Reutilizarlo</option>
-                    <option value="skip">Saltarlo</option>
-                    <option value="restart">Reiniciarlo</option>
-                  </Select>
-                </Field>
-                <div className="flex items-end pb-2">
-                  <Checkbox label="Sin ventana (headless)" checked={headless} onChange={setHeadless} />
-                </div>
-              </div>
-              <details className="group rounded-md border border-line">
-                <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2.5 text-sm font-medium text-fg-muted hover:text-fg">
-                  <ChevronRight className="h-4 w-4 transition-transform group-open:rotate-90" aria-hidden />
-                  Opciones avanzadas
-                  <span className="ml-auto text-xs font-normal text-fg-subtle">
-                    cada {nums.stagger_ms / 1000} s · máx. {nums.max_concurrency} a la vez
-                  </span>
-                </summary>
-                <div className="grid grid-cols-2 gap-4 border-t border-line p-3">
-                  {num('stagger_ms', 'Espera entre aperturas (ms)', undefined, 500)}
-                  {num('jitter_ms', 'Variación aleatoria ± (ms)', undefined, 250)}
-                  {num('max_concurrency', 'Máx. abiertos del lote')}
-                  {num('max_starting', 'Arranques simultáneos')}
-                  {num('cpu_ceiling_pct', 'Pausar si la CPU supera (%)')}
-                  {num('mem_floor_mb', 'Pausar si quedan menos de (MB)', undefined, 256)}
-                  {num('est_mem_per_instance_mb', 'RAM estimada por navegador (MB)', undefined, 50)}
-                  {num('ready_timeout_ms', 'Tiempo máx. de arranque (ms)', undefined, 1000)}
-                  {num('max_attempts', 'Intentos por perfil')}
-                </div>
-              </details>
-            </>
-          )}
-
+          <p className="text-xs text-fg-subtle">
+            ¿Quieres que escuchen un stream? Hazlo desde{' '}
+            <Link to="/canales" className="text-accent hover:underline">
+              Canales
+            </Link>
+            : allí puedes abrir también sus navegadores.
+          </p>
           <ErrorBox error={create.error} />
           <Button variant="primary" icon={Rocket} disabled={!selectedCount || create.isPending} onClick={() => create.mutate()}>
-            {create.isPending
-              ? 'Creando…'
-              : logsOnly
-                ? `Escuchar con ${selectedCount} ${selectedCount === 1 ? 'perfil' : 'perfiles'}`
-                : `Abrir ${selectedCount || ''} ${selectedCount === 1 ? 'perfil' : 'perfiles'}`}
+            {create.isPending ? 'Creando…' : `Abrir ${selectedCount || ''} ${selectedCount === 1 ? 'perfil' : 'perfiles'}`}
           </Button>
         </div>
       </section>
@@ -387,28 +352,10 @@ function BatchCard({ batch: b }: { batch: Batch }) {
           <div className="flex items-center gap-2">
             <span className="truncate font-medium text-fg">{b.name || `Lote ${b.id.slice(0, 8)}`}</span>
             <Badge tone={STATUS_TONE[b.status]}>{STATUS_LABEL[b.status]}</Badge>
-            {b.swarm && (
-              <Badge
-                tone={
-                  b.swarm.status !== 'active'
-                    ? 'neutral'
-                    : (b.swarm.listen_bytes ?? 0) > 0
-                      ? 'ok'
-                      : b.swarm.listen_state === 'backoff'
-                        ? 'danger'
-                        : 'warn'
-                }
-              >
-                {b.swarm.mode === 'logs_only' ? 'solo logs' : 'navegador + logs'}
-                {b.swarm.status === 'active' && b.swarm.listen_state
-                  ? ` · ${(b.swarm.listen_bytes ?? 0) > 0 ? `${Math.round((b.swarm.listen_bytes ?? 0) / 1024)} KB · ${b.swarm.listen_finals ?? 0} frases` : b.swarm.listen_state}`
-                  : ''}
-              </Badge>
-            )}
+            {b.swarm && <Badge title="Lote creado con escucha (ahora se hace desde Canales)">con escucha</Badge>}
           </div>
           <div className="mt-0.5 truncate text-xs text-fg-subtle">
-            {b.swarm?.stream_url ?? b.target_url ?? 'URLs de inicio'}
-            {b.swarm?.mode === 'logs_only' ? '' : ` · ${b.stagger_ms} ms ± ${b.jitter_ms} · máx ${b.max_concurrency}`} · {timeAgo(b.created_at)}
+            {b.target_url ?? b.swarm?.stream_url ?? 'URLs de inicio de cada perfil'} · {timeAgo(b.created_at)}
           </div>
         </button>
         <div className="flex gap-1">
@@ -440,14 +387,6 @@ function BatchCard({ batch: b }: { batch: Batch }) {
         </div>
       </div>
 
-      {b.swarm?.status === 'active' && (b.swarm.listen_bytes ?? 0) === 0 && b.swarm.listen_error && (
-        <div className="mx-4 mb-2 rounded-md border border-danger/30 bg-danger-soft px-3 py-2 text-xs text-danger">
-          <b>Listen sin audio:</b> no pudo leer esta URL directamente (si es una web con reproductor JS en vez de stream directo <code>.mp3/.aac/.m3u8</code>, YouTube, Twitch o Kick).
-          <div className="mt-0.5 truncate font-mono text-xs text-danger" title={b.swarm.listen_error}>
-            {b.swarm.listen_error}
-          </div>
-        </div>
-      )}
 
       <div className="px-4 pb-3">
         <div className="flex h-2 overflow-hidden rounded-full bg-raised">

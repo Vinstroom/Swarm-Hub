@@ -255,6 +255,8 @@ export interface Channel {
   broadcast_count: number;
   last_broadcast: Broadcast | null;
   listen: { state: string | null; bytes: number; finals: number; error: string | null } | null;
+  /** Navegadores abiertos al empezar a escuchar ("también abrir navegadores"). */
+  browsers: { batch_id: string; batch_status: string; open: number; total: number } | null;
   created_at: string;
   updated_at: string;
 }

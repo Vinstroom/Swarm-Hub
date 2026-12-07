@@ -56,6 +56,7 @@ export interface ChannelRow {
   stream_id: string | null;
   listen_state: 'idle' | 'listening' | 'error';
   listen_error: string | null;
+  browser_batch_id: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -193,6 +194,7 @@ export class ChannelService {
       profile_ids: profileIds,
       broadcast_count: n,
       last_broadcast: last ? this.#broadcastDto(last) : null,
+      browsers: this.#browsers(c),
     };
   }
 
@@ -262,6 +264,25 @@ export class ChannelService {
       'INSERT OR IGNORE INTO channel_profiles(channel_id, profile_id) SELECT ?, id FROM profiles WHERE id = ? AND deleted_at IS NULL',
     );
     for (const pid of new Set(profileIds)) ins.run(id, pid);
+  }
+
+  /** Navegadores abiertos por el canal (lote asociado), si los hay. */
+  #browsers(c: ChannelRow) {
+    if (!c.browser_batch_id) return null;
+    const b = this.#db.prepare('SELECT id, status FROM launch_batches WHERE id = ?').get(c.browser_batch_id) as
+      | { id: string; status: string }
+      | undefined;
+    if (!b) return null;
+    const { open } = this.#db
+      .prepare("SELECT count(*) AS open FROM browser_sessions WHERE batch_id = ? AND status IN ('running','stopping')")
+      .get(b.id) as { open: number };
+    const { total } = this.#db.prepare('SELECT count(*) AS total FROM launch_jobs WHERE batch_id = ?').get(b.id) as { total: number };
+    return { batch_id: b.id, batch_status: b.status, open, total };
+  }
+
+  setBrowserBatch(id: string, batchId: string | null) {
+    this.#db.prepare('UPDATE channels SET browser_batch_id = ?, updated_at = ? WHERE id = ?').run(batchId, nowIso(), id);
+    this.#changed(id);
   }
 
   setListenState(id: string, state: ChannelRow['listen_state'], error: string | null = null, streamId?: string) {

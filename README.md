@@ -11,6 +11,20 @@ Orquestador **local** de perfiles de navegador aislados (QA y gestión multi‑c
 
 Arquitectura y decisiones: [`docs/architecture.md`](docs/architecture.md).
 
+### La interfaz
+
+- **Canales**: guarda la URL de cada stream (Twitch, YouTube, Kick, radio…). Desde el canal eliges qué perfiles
+  participan, empiezas o detienes la escucha y, si quieres, abres también sus navegadores en la URL del canal.
+  Cada transmisión (bloque continuo de audio; se corta tras 15 min sin actividad) queda guardada por día con su
+  transcripción y, intercalado, lo que pensó decir cada perfil. Se puede buscar, copiar y descargar en `.txt`.
+- **Perfiles**: lista con filtros por tags. La ficha de cada perfil muestra su **Actividad** (lo que la IA pensaba
+  decir, por canal y transmisión, con enlace al minuto exacto de la transcripción), su **Personalidad** (el system
+  prompt) y sus **Ajustes** de navegador.
+- **Navegadores**: lanzamiento escalonado en lote y lista de navegadores abiertos con su endpoint CDP.
+- **Ajustes**: conexión con Donut y estado de Swarm Listen y Swarm Agents.
+
+Tras `pnpm build` basta con recargar la página: el Hub sirve la UI nueva sin reiniciarse.
+
 El repo incluye además **[Swarm Listen](listen/README.md)** (fase 2): transcripción en vivo de streams (HLS/RTMP,
 Twitch, YouTube…) en la GPU local, con contexto rodante y bus pub/sub por WebSocket o Redis. Es un servicio Python
 independiente en `listen/`, en el puerto 8791.

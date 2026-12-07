@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, NavLink, Route, Routes, useNavigate, useParams } from 'react-router';
-import { ArrowLeft, AudioLines, ChevronRight, ExternalLink, Play, Square, Trash2, TriangleAlert } from 'lucide-react';
+import { ArrowLeft, AudioLines, ChevronRight, ExternalLink, MonitorPlay, Play, Square, Trash2, TriangleAlert } from 'lucide-react';
 import { api, ApiError, type Broadcast, type Channel, type SwarmStatus } from '../lib/api.ts';
 import { dayLabel, durationLabel, plural, timeLabel } from '../lib/format.ts';
 import { ChannelStatus, LANGUAGES, PLATFORM_LABEL, PlatformIcon } from '../components/channel.tsx';
 import { useDialogs } from '../components/dialogs.tsx';
 import { ProfilePicker } from '../components/ProfilePicker.tsx';
-import { Button, Card, Empty, ErrorBox, Field, Input, Modal, Select, Status, cx } from '../components/ui.tsx';
+import { Button, Card, Checkbox, Empty, ErrorBox, Field, Input, Modal, Select, Status, cx } from '../components/ui.tsx';
 
 const LISTEN_STATE: Record<string, string> = {
   live: 'Recibiendo audio',
@@ -29,6 +29,7 @@ export function ChannelDetailPage() {
   const { id = '' } = useParams();
   const qc = useQueryClient();
   const channelQ = useChannel(id);
+  const { confirm } = useDialogs();
   const [starting, setStarting] = useState(false);
   const c = channelQ.data;
 
@@ -96,7 +97,23 @@ export function ChannelDetailPage() {
           </div>
         </div>
         {listening ? (
-          <Button icon={Square} onClick={() => stop.mutate()} disabled={stop.isPending}>
+          <Button
+            icon={Square}
+            disabled={stop.isPending}
+            onClick={async () => {
+              const open = c.browsers?.open ?? 0;
+              if (
+                open > 0 &&
+                !(await confirm({
+                  title: 'Detener escucha',
+                  message: open === 1 ? 'También se cerrará el navegador que se abrió con este canal.' : `También se cerrarán los ${open} navegadores que se abrieron con este canal.`,
+                  confirmLabel: 'Detener y cerrar',
+                }))
+              )
+                return;
+              stop.mutate();
+            }}
+          >
             {stop.isPending ? 'Deteniendo…' : 'Detener escucha'}
           </Button>
         ) : (
@@ -117,6 +134,12 @@ export function ChannelDetailPage() {
               {c.profile_ids.length ? `Con ${plural(c.profile_ids.length, 'perfil', 'perfiles')}` : 'Solo transcripción, sin perfiles'}
             </span>
             {c.listen && <span className="text-fg-subtle">{plural(c.listen.finals, 'frase transcrita', 'frases transcritas')} en esta sesión</span>}
+            {c.browsers && (
+              <Link to="/navegadores/abiertos" className="ml-auto inline-flex items-center gap-1.5 text-fg-muted hover:text-fg">
+                <MonitorPlay className="h-4 w-4" aria-hidden />
+                {c.browsers.open} de {plural(c.browsers.total, 'navegador abierto', 'navegadores abiertos')}
+              </Link>
+            )}
           </div>
         )}
         {noAudio && (
@@ -246,12 +269,30 @@ function useInvalidateChannel(id: string) {
 function StartListeningDialog({ channel, onClose }: { channel: Channel; onClose: () => void }) {
   const invalidate = useInvalidateChannel(channel.id);
   const [selected, setSelected] = useState(() => new Set(channel.profile_ids));
+  const [openBrowsers, setOpenBrowsers] = useState(false);
+  const [browsersError, setBrowsersError] = useState<string | null>(null);
   const swarm = useQuery({ queryKey: ['swarm-status'], queryFn: () => api.get<SwarmStatus>('/swarm/status') });
   const start = useMutation({
-    mutationFn: () => api.post<Channel>(`/channels/${channel.id}/listen`, { profile_ids: [...selected] }),
-    onSuccess: onClose,
+    mutationFn: () =>
+      api.post<Channel & { browsers_error: string | null }>(`/channels/${channel.id}/listen`, {
+        profile_ids: [...selected],
+        open_browsers: openBrowsers && selected.size > 0,
+      }),
+    onSuccess: (res) => {
+      if (res.browsers_error) setBrowsersError(res.browsers_error);
+      else onClose();
+    },
     onSettled: invalidate,
   });
+
+  if (browsersError) {
+    return (
+      <Modal title="Escuchando, pero sin navegadores" onClose={onClose} footer={<Button variant="primary" onClick={onClose}>Entendido</Button>}>
+        <p className="text-sm text-fg-muted">El canal ya se está escuchando, pero no se pudieron abrir los navegadores:</p>
+        <p className="mt-2 text-sm text-warn">{browsersError}</p>
+      </Modal>
+    );
+  }
   const s = swarm.data;
   const listenDown = s && (!s.listen.configured || !s.listen.ok);
   const agentsDown = s && selected.size > 0 && (!s.agents.configured || !s.agents.ok);
@@ -278,6 +319,16 @@ function StartListeningDialog({ channel, onClose }: { channel: Channel; onClose:
           guarda la transcripción.
         </p>
         <ProfilePicker value={selected} onChange={setSelected} />
+        <Checkbox
+          label="Abrir también sus navegadores en el canal"
+          hint={
+            selected.size
+              ? 'Se abren de forma escalonada en Donut, en la URL del canal. Al detener la escucha se cierran.'
+              : 'Elige al menos un perfil para abrir navegadores.'
+          }
+          checked={openBrowsers && selected.size > 0}
+          onChange={setOpenBrowsers}
+        />
         {listenDown && (
           <p className="text-sm text-warn">Swarm Listen no responde: no se podrá transcribir hasta que esté en marcha.</p>
         )}
