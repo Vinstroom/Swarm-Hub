@@ -57,7 +57,7 @@ flowchart LR
 | **SessionResolver** | [`worker/src/resolver.ts`](../worker/src/resolver.ts) | Mapea `session_id → ws_url` (registro estático o `GET /api/v1/sessions/:id` de Swarm Hub) y escucha `SSE /api/v1/events` para expulsar sesiones terminadas al instante. |
 | **SessionPool** | [`worker/src/pool.ts`](../worker/src/pool.ts) | Mantiene una conexión `chromium.connectOverCDP` por sesión con coalescing (*single-flight*), selección de pestaña (`url_match`), reconexión con backoff exponencial + jitter si hay observers activos y expulsión por inactividad (`idleTtlMs`). |
 | **JobDispatcher** | [`worker/src/dispatcher.ts`](../worker/src/dispatcher.ts) | Cola FIFO estricta por `session_id` (evita pulsaciones mezcladas), paralelismo entre sesiones acotado por semáforo global, timeouts dinámicos, backpressure (`429`) y reintento seguro ante caídas CDP antes del primer carácter. |
-| **Natural Typing** | [`worker/src/typing.ts`](../worker/src/typing.ts) | Segmentación por grafemas (`Intl.Segmenter`, respeta emojis/acentos), foco seguro (`waitFor` + `scrollIntoViewIfNeeded` + `click`), distribución de jitter triangular con micro-pausas en espacios/puntuación, `Shift+Enter` en saltos de línea y `Enter` final. |
+| **Natural Typing** | [`worker/src/typing.ts`](../worker/src/typing.ts) | Segmentación por grafemas (`Intl.Segmenter`, respeta emojis/acentos), localización del primer editor visible en el documento o sus iframes (YouTube Live Chat), foco seguro (`scrollIntoViewIfNeeded` + `click`), distribución de jitter triangular con micro-pausas en espacios/puntuación, `Shift+Enter` en saltos de línea y `Enter` final. |
 | **DomObserverManager** | [`worker/src/observer.ts`](../worker/src/observer.ts) | Inyecta `MutationObserver` ligero (`childList + subtree`) sobre `page.exposeBinding`, deduplica ráfagas en el navegador, re-adjunta tras recargas (`load`) o reconexiones CDP y reenvía eventos `dom.text` al bus WS y a webhooks HTTP no bloqueantes. |
 | **Queue Consumers** | [`worker/src/queues.ts`](../worker/src/queues.ts) | Consumidor WebSocket con reconexión automática y consumidor opcional de Redis Streams (`XREADGROUP` + `XACK`). |
 | **HTTP / WS API** | [`worker/src/app.ts`](../worker/src/app.ts) | API Fastify 5 en `127.0.0.1:8793` con protección contra DNS rebinding (`Host`), chequeo de `Origin`, token opcional (`WORKER_TOKEN`) y telemetría de lag del event loop (`monitorEventLoopDelay`). |
@@ -104,9 +104,10 @@ Solo `session_id`, `target_selector` y `text` son obligatorios (`typing_speed_ms
 ## 3. Modelo de escritura natural
 
 1. **Grafemas, no code units**: dividir con `Intl.Segmenter('es', { granularity: 'grapheme' })` evita partir emojis (`😅`) o secuencias combinadas.
-2. **Jitter triangular**: `(u1 + u2 - 1) * jitter_ratio` sobre `typing_speed_ms` concentra las pulsaciones cerca del ritmo objetivo en lugar de ruido uniforme plano. Los espacios añaden `+15 %` y la puntuación (`.,!?;:`) `+35 %`.
-3. **100 % asíncrono**: cada espera usa `setTimeout` cancelable con `AbortSignal` (`sleep(ms, signal)`). Con 50 sesiones tecleando a la vez el event loop permanece prácticamente ocioso (`p99 < 20 ms`).
-4. **Reintentos sin duplicados**: si CDP se desconecta **antes** de la primera tecla (p. ej. socket obsoleto al conectar o localizar el selector), el dispatcher expulsa la conexión, reconecta y reintenta. Si se cae **después** de empezar a escribir, falla limpio sin reenviar medio mensaje repetido.
+2. **Editor visible en cualquier frame**: enumerar los frames de la pestaña y las coincidencias del selector permite atravesar el iframe de YouTube Live Chat sin fijar su URL interna. Se ignoran coincidencias ocultas y se reintenta la enumeración mientras la SPA monta el editor.
+3. **Jitter triangular**: `(u1 + u2 - 1) * jitter_ratio` sobre `typing_speed_ms` concentra las pulsaciones cerca del ritmo objetivo en lugar de ruido uniforme plano. Los espacios añaden `+15 %` y la puntuación (`.,!?;:`) `+35 %`.
+4. **100 % asíncrono**: cada espera usa `setTimeout` cancelable con `AbortSignal` (`sleep(ms, signal)`). Con 50 sesiones tecleando a la vez el event loop permanece prácticamente ocioso (`p99 < 20 ms`).
+5. **Reintentos sin duplicados**: si CDP se desconecta **antes** de la primera tecla (p. ej. socket obsoleto al conectar o localizar el selector), el dispatcher expulsa la conexión, reconecta y reintenta. Si se cae **después** de empezar a escribir, falla limpio sin reenviar medio mensaje repetido.
 
 ---
 

@@ -82,13 +82,18 @@ describe('Canales E2E (Listen y Agents falsos)', () => {
   let base: string;
   let listenSrv: http.Server;
   let agentsSrv: http.Server;
+  let workerSrv: http.Server;
   let listenWss: WebSocketServer;
   let agentsWss: WebSocketServer;
   let listenWs: WebSocket | null = null;
   let agentsWs: WebSocket | null = null;
   const listenCalls: Array<{ method: string; url: string; body?: any }> = [];
+  const workerCalls: Array<{ url: string; body: any }> = [];
   let synced: any = null;
   const listenTranscripts: any[] = [];
+  const lostStreams = new Set<string>(); // streams que Listen "ha perdido" (responde 404)
+  let listenDown = false; // Listen rechaza crear streams
+  let workerFails = false;
 
   const api = async <T = any>(method: string, url: string, body?: unknown) => {
     const res = await fetch(base + url, {
@@ -115,8 +120,12 @@ describe('Canales E2E (Listen y Agents falsos)', () => {
       req.on('end', () => {
         listenCalls.push({ method: req.method!, url: req.url!, body: body ? JSON.parse(body) : undefined });
         if (req.url === '/api/v1/streams' && req.method === 'POST') {
+          if (listenDown) return json(res, 500, { error: 'listen caído (prueba)' });
           // Un id por URL, como hace Listen: .../pepe → st_pepe, .../otro → st_otro
           return json(res, 201, { stream_id: 'st_' + String(listenCalls.at(-1)?.body?.url ?? 'x').split('/').pop() });
+        }
+        if (req.method === 'GET' && /^\/api\/v1\/streams\/st_[^/]+$/.test(req.url ?? '') && lostStreams.has(req.url!.split('/').pop()!)) {
+          return json(res, 404, { error: 'stream desconocido' });
         }
         if (req.url?.startsWith('/api/v1/streams/st_pepe/transcript')) return json(res, 200, listenTranscripts);
         if (req.url === '/api/v1/streams/st_pepe') return json(res, 200, { state: 'live', finals: 3, metrics: { bytes: 2048 } });
@@ -140,8 +149,23 @@ describe('Canales E2E (Listen y Agents falsos)', () => {
     agentsWss = new WebSocketServer({ server: agentsSrv, path: '/ws' });
     agentsWss.on('connection', (ws) => (agentsWs = ws));
 
+    workerSrv = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (c) => (body += c));
+      req.on('end', () => {
+        if (req.url?.startsWith('/api/v1/jobs')) {
+          const parsed = JSON.parse(body);
+          workerCalls.push({ url: req.url, body: parsed });
+          if (workerFails) return json(res, 200, { job_id: parsed.id, status: 'failed', error: 'chat cerrado (prueba)' });
+          return json(res, 200, { job_id: parsed.id, session_id: parsed.session_id, status: 'completed', attempts: 1, duration_ms: 1 });
+        }
+        json(res, 200, { ok: true });
+      });
+    });
+
     await new Promise<void>((r) => listenSrv.listen(0, '127.0.0.1', r));
     await new Promise<void>((r) => agentsSrv.listen(0, '127.0.0.1', r));
+    await new Promise<void>((r) => workerSrv.listen(0, '127.0.0.1', r));
 
     hub = createHub(
       loadConfig({
@@ -152,6 +176,7 @@ describe('Canales E2E (Listen y Agents falsos)', () => {
         webDist: path.join(tmp, 'no-web'),
         listenUrl: `http://127.0.0.1:${(listenSrv.address() as AddressInfo).port}`,
         agentsUrl: `http://127.0.0.1:${(agentsSrv.address() as AddressInfo).port}`,
+        workerUrl: `http://127.0.0.1:${(workerSrv.address() as AddressInfo).port}`,
       }),
     );
     app = await buildServer(hub);
@@ -169,6 +194,7 @@ describe('Canales E2E (Listen y Agents falsos)', () => {
     agentsWss.close();
     await new Promise<void>((r) => listenSrv.close(() => r()));
     await new Promise<void>((r) => agentsSrv.close(() => r()));
+    await new Promise<void>((r) => workerSrv.close(() => r()));
     await mock.close();
     fs.rmSync(tmp, { recursive: true, force: true });
   });
@@ -304,7 +330,7 @@ describe('Canales E2E (Listen y Agents falsos)', () => {
     await api('POST', `/api/v1/channels/${ch.id}/stop`);
   });
 
-  test('escuchar y además abrir navegadores en la URL del canal; detener los cierra', async () => {
+  test('escuchar, abrir navegadores y enviar las salidas de Agents al chat; detener los cierra', async () => {
     const p = (await api('POST', '/api/v1/profiles', { name: 'Navegante', persona_config: 'Bot - Navegante' })).body;
     await waitFor(async () => (await api('GET', `/api/v1/profiles/${p.id}`)).body.donut_id);
     const ch = (await api('POST', '/api/v1/channels', { url: 'https://kick.com/canal', profile_ids: [p.id] })).body;
@@ -319,9 +345,55 @@ describe('Canales E2E (Listen y Agents falsos)', () => {
     assert.equal(batch.swarm, null, 'la escucha la lleva el canal, no el lote');
     await waitFor(async () => (await api('GET', `/api/v1/channels/${ch.id}`)).body.browsers?.open === 1, 15_000);
 
+    agentsWs!.send(
+      JSON.stringify({
+        type: 'agent.output',
+        id: 'out_chat_kick',
+        agent_id: p.id,
+        stream_id: 'st_canal',
+        text: 'este mensaje va al chat',
+        delay_ms: 0,
+        llm: { model: 'mistral-test' },
+      }),
+    );
+    const call = await waitFor(() => workerCalls.find((c) => c.body.id === 'chat:out_chat_kick'));
+    const session = (await api<any[]>('GET', '/api/v1/sessions?status=active')).body.find((s) => s.profile_id === p.id);
+    assert.equal(call.body.session_id, session.session_id);
+    assert.equal(call.body.text, 'este mensaje va al chat');
+    assert.equal(call.body.target_selector, 'div.editor-input[contenteditable="true"], [data-testid="chat-input"], #message-input');
+    assert.equal(call.body.url_match, 'kick.com');
+    assert.equal(call.body.press_enter, true);
+    await waitFor(async () => {
+      const logs = (await api<any[]>('GET', `/api/v1/profiles/${p.id}/logs`)).body;
+      return logs.find((l) => l.id === 'out_chat_kick')?.reason === 'chat_sent';
+    });
+
+    workerFails = true;
+    agentsWs!.send(
+      JSON.stringify({ type: 'agent.output', id: 'out_chat_failed', agent_id: p.id, stream_id: 'st_canal', text: 'fallo visible', delay_ms: 0 }),
+    );
+    await waitFor(async () => {
+      const logs = (await api<any[]>('GET', `/api/v1/profiles/${p.id}/logs`)).body;
+      const log = logs.find((l) => l.id === 'out_chat_failed');
+      return log?.reason === 'chat_failed' && /chat cerrado/.test(log.detail);
+    });
+    workerFails = false;
+
+    // Un retraso pendiente se cancela al detener: nunca debe escribirse después en el chat.
+    agentsWs!.send(
+      JSON.stringify({ type: 'agent.output', id: 'out_chat_cancelled', agent_id: p.id, stream_id: 'st_canal', text: 'no enviar tras detener', delay_ms: 60_000 }),
+    );
+    await waitFor(async () => {
+      const logs = (await api<any[]>('GET', `/api/v1/profiles/${p.id}/logs`)).body;
+      return logs.find((l) => l.id === 'out_chat_cancelled')?.reason === 'chat_pending';
+    });
+
     const stopped = (await api('POST', `/api/v1/channels/${ch.id}/stop`, {})).body;
     assert.equal(stopped.listen_state, 'idle');
     assert.equal(stopped.browsers, null);
+    const logsAfterStop = (await api<any[]>('GET', `/api/v1/profiles/${p.id}/logs`)).body;
+    assert.equal(logsAfterStop.find((l) => l.id === 'out_chat_cancelled')?.reason, 'chat_failed');
+    assert.equal(workerCalls.some((c) => c.body.id === 'chat:out_chat_cancelled'), false);
     await waitFor(async () => (await api<any[]>('GET', '/api/v1/sessions?status=active')).body.every((s) => s.profile_id !== p.id));
 
     // sin perfiles asignados: la escucha arranca igual, con aviso sobre los navegadores
@@ -358,14 +430,158 @@ describe('Canales E2E (Listen y Agents falsos)', () => {
     const c = (await create({ target_url: 'https://KICK.com/mi-canal/' })).body;
     assert.equal(NAME.exec(c.name)![1], 'Mi Canal');
 
-    // URL que no es de ningún canal: «Lote · …»; sin URL tampoco hay canal
+    // URL que no es de ningún canal: se guarda como canal nuevo (y lleva su nombre); sin URL no hay canal: «Lote · …»
     const d = (await create({ target_url: 'https://example.com/otra' })).body;
-    assert.equal(NAME.exec(d.name)![1], 'Lote');
+    assert.equal(NAME.exec(d.name)![1], 'example.com');
+    assert.equal(d.listen_channel.name, 'example.com');
     assert.equal(NAME.exec((await create({})).body.name)![1], 'Lote');
 
     // un nombre explícito (API) se respeta; un canal que no existe da 404
     assert.equal((await create({ channel_id: ch.id, name: 'A mano' })).body.name, 'A mano');
     assert.equal((await create({ channel_id: 'no-existe' })).status, 404);
+
+    // limpieza: estos lotes dejaron canales escuchando
+    for (const c of (await api<any[]>('GET', '/api/v1/channels')).body) await api('POST', `/api/v1/channels/${c.id}/stop`, {});
+  });
+
+  test('todo lote con URL escucha: abre los navegadores y el canal escucha con esos perfiles', async () => {
+    const p = (await api('POST', '/api/v1/profiles', { name: 'Escucha', persona_config: 'Bot - Escucha, comenta poco.' })).body;
+    await waitFor(async () => (await api('GET', `/api/v1/profiles/${p.id}`)).body.donut_id);
+    const ch = (await api('POST', '/api/v1/channels', { url: 'https://kick.com/coscu', name: 'Coscu' })).body;
+    assert.equal(ch.profile_ids.length, 0, 'antes: nadie asignado y sin escuchar');
+
+    // la escucha ya no es opcional: no existe la opción de desactivarla
+    const optOut = await api('POST', '/api/v1/batches', { filter: { ids: [p.id] }, channel_id: ch.id, listen: false, start: false });
+    assert.equal(optOut.status, 400);
+
+    const res = await api('POST', '/api/v1/batches', { filter: { ids: [p.id] }, channel_id: ch.id, start: false });
+    assert.equal(res.status, 201, JSON.stringify(res.body));
+    assert.equal(res.body.listen_error, null);
+    assert.deepEqual(res.body.listen_channel, { id: ch.id, name: 'Coscu' });
+    const after = (await api('GET', `/api/v1/channels/${ch.id}`)).body;
+    assert.equal(after.listen_state, 'listening');
+    assert.deepEqual(after.profile_ids, [p.id]);
+    assert.equal(listenCalls.filter((c) => c.method === 'POST' && c.url === '/api/v1/streams').at(-1)?.body.url, 'https://kick.com/coscu');
+    await waitFor(() => synced?.personas?.some((x: any) => x.id === p.id && x.streams.includes('st_coscu')));
+
+    await api('POST', `/api/v1/channels/${ch.id}/stop`, {});
+  });
+
+  describe('vigilante de escucha (ListenGuard)', () => {
+    const streamPosts = () => listenCalls.filter((c) => c.method === 'POST' && c.url === '/api/v1/streams');
+    const openProfile = async (name: string, startUrls: string[] = []) => {
+      const p = (await api('POST', '/api/v1/profiles', { name, persona_config: `Bot - ${name}`, engine: { start_urls: startUrls } })).body;
+      await waitFor(async () => (await api('GET', `/api/v1/profiles/${p.id}`)).body.donut_id);
+      return p;
+    };
+    const cleanup = async (...profiles: any[]) => {
+      for (const p of profiles) await api('POST', `/api/v1/profiles/${p.id}/stop`);
+      for (const c of (await api<any[]>('GET', '/api/v1/channels')).body) await api('POST', `/api/v1/channels/${c.id}/stop`, {});
+      lostStreams.clear();
+      listenDown = false;
+    };
+
+    test('sin navegadores abiertos no hace nada', async () => {
+      await cleanup();
+      assert.deepEqual(await hub.guard.tick(), []);
+    });
+
+    test('navegador abierto sin URL pero con un canal guardado como URL de inicio: lanza la escucha', async () => {
+      const ch = (await api('POST', '/api/v1/channels', { url: 'https://kick.com/vigilado', name: 'Vigilado' })).body;
+      const p = await openProfile('Vigilante1', ['https://kick.com/vigilado']);
+      assert.equal(ch.listen_state, 'idle');
+      assert.equal((await api('POST', `/api/v1/profiles/${p.id}/launch`, {})).status, 201);
+
+      const actions = await hub.guard.tick();
+      assert.equal(actions.length, 1);
+      assert.equal(actions[0].ok, true);
+      assert.match(actions[0].reasons.join(' '), /no estaba escuchando/);
+
+      const c = (await api('GET', `/api/v1/channels/${ch.id}`)).body;
+      assert.equal(c.listen_state, 'listening');
+      assert.deepEqual(c.profile_ids, [p.id]);
+      assert.match(c.guard_note, /^Reparado automáticamente: el canal no estaba escuchando/);
+      assert.ok(c.guard_at);
+      await waitFor(() => synced?.personas?.some((x: any) => x.id === p.id));
+
+      // ya está todo bien: la siguiente pasada no toca nada ni crea otra escucha
+      const posts = streamPosts().length;
+      assert.deepEqual(await hub.guard.tick(), []);
+      assert.equal(streamPosts().length, posts);
+      await cleanup(p);
+    });
+
+    test('abrir con una URL explícita que no es de ningún canal: se guarda como canal y se escucha', async () => {
+      const p = await openProfile('Vigilante2');
+      assert.equal((await api('POST', `/api/v1/profiles/${p.id}/launch`, { url: 'https://www.twitch.tv/nuevo' })).status, 201);
+      const actions = await hub.guard.tick();
+      assert.equal(actions.length, 1);
+      const nuevo = (await api<any[]>('GET', '/api/v1/channels')).body.find((c) => c.url === 'https://www.twitch.tv/nuevo');
+      assert.ok(nuevo, 'el canal se creó');
+      assert.equal(nuevo.listen_state, 'listening');
+      assert.deepEqual(nuevo.profile_ids, [p.id]);
+      await cleanup(p);
+    });
+
+    test('si Listen pierde el stream o el canal se detiene con el navegador abierto, lo restablece', async () => {
+      const ch = (await api('POST', '/api/v1/channels', { url: 'https://kick.com/perdido', name: 'Perdido' })).body;
+      const p = await openProfile('Vigilante3');
+      await api('POST', `/api/v1/profiles/${p.id}/launch`, { url: 'https://kick.com/perdido' });
+      await hub.guard.tick();
+      const id = (await api('GET', `/api/v1/channels/${ch.id}`)).body.stream_id;
+      assert.equal(id, 'st_perdido');
+
+      // Listen "olvida" el stream (p. ej. se reinició): 404 al consultarlo
+      lostStreams.add('st_perdido');
+      const before = streamPosts().length;
+      const actions = await hub.guard.tick();
+      assert.equal(actions.length, 1);
+      assert.match(actions[0].reasons.join(' '), /Listen no tenía el stream activo/);
+      assert.equal(streamPosts().length, before + 1, 'una sola escucha nueva');
+      lostStreams.clear();
+
+      // alguien detiene el canal pero el navegador sigue abierto
+      await api('POST', `/api/v1/channels/${ch.id}/stop`, {});
+      assert.equal((await api('GET', `/api/v1/channels/${ch.id}`)).body.listen_state, 'idle');
+      assert.equal((await hub.guard.tick()).length, 1);
+      assert.equal((await api('GET', `/api/v1/channels/${ch.id}`)).body.listen_state, 'listening');
+
+      // un segundo perfil abre el mismo canal: se une a la misma escucha (sin crear otra)
+      const p2 = await openProfile('Vigilante4');
+      await api('POST', `/api/v1/profiles/${p2.id}/launch`, { url: 'https://kick.com/perdido' });
+      const posts = streamPosts().length;
+      const joined = await hub.guard.tick();
+      assert.equal(joined.length, 1);
+      assert.match(joined[0].reasons.join(' '), /no participaba/);
+      assert.deepEqual((await api('GET', `/api/v1/channels/${ch.id}`)).body.profile_ids.sort(), [p.id, p2.id].sort());
+      assert.equal(streamPosts().length, posts + 1);
+      await cleanup(p, p2);
+    });
+
+    test('si no puede reparar lo anota y espera antes de reintentar', async () => {
+      const ch = (await api('POST', '/api/v1/channels', { url: 'https://kick.com/caido', name: 'Caido' })).body;
+      const p = await openProfile('Vigilante5');
+      await api('POST', `/api/v1/profiles/${p.id}/launch`, { url: 'https://kick.com/caido' });
+      listenDown = true;
+      const t0 = Date.now();
+      const first = await hub.guard.tick(t0);
+      assert.equal(first.length, 1);
+      assert.equal(first[0].ok, false);
+      const c = (await api('GET', `/api/v1/channels/${ch.id}`)).body;
+      assert.match(c.guard_note, /No se pudo reparar la escucha/);
+      assert.match(c.guard_note, /Se reintentará/);
+
+      const posts = streamPosts().length;
+      assert.deepEqual(await hub.guard.tick(t0 + 30_000), [], 'dentro de la espera no reintenta');
+      assert.equal(streamPosts().length, posts);
+
+      listenDown = false; // Listen vuelve: pasada la espera lo arregla solo
+      const again = await hub.guard.tick(t0 + 3 * 60_000);
+      assert.equal(again.length, 1);
+      assert.equal(again[0].ok, true);
+      assert.equal((await api('GET', `/api/v1/channels/${ch.id}`)).body.listen_state, 'listening');
+      await cleanup(p);
+    });
   });
 
   test('contexto y frecuencia del canal llegan a Agents y se actualizan en caliente', async () => {

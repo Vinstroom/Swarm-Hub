@@ -14,16 +14,25 @@ Arquitectura y decisiones: [`docs/architecture.md`](docs/architecture.md).
 ### La interfaz
 
 - **Canales**: guarda la URL de cada stream (Twitch, YouTube, Kick, radio…). Desde el canal eliges qué perfiles
-  participan, empiezas o detienes la escucha y, si quieres, abres también sus navegadores en la URL del canal.
+  participan, empiezas o detienes la escucha y abres sus navegadores en la URL del canal. En Twitch, YouTube y Kick,
+  cada mensaje generado se escribe y se envía en el chat del streamer desde la sesión de ese mismo perfil; la cuenta
+  debe haber iniciado sesión y tener permiso para chatear. El estado del envío queda registrado y los fallos son visibles.
   Cada transmisión (bloque continuo de audio; se corta tras 15 min sin actividad) queda guardada por día con su
-  transcripción y, intercalado, lo que pensó decir cada perfil. Se puede buscar, copiar y descargar en `.txt`.
+  transcripción y los mensajes de la IA. Se puede buscar, copiar y descargar en `.txt`.
   Cada canal tiene un texto **«Sobre este canal»** (quién lo lleva, de qué habla, cómo es su comunidad…) que la IA lee
   como trasfondo antes de participar, y una **frecuencia** (poca / normal / mucha) que fija cada cuánto escribe cada
   perfil: normal = entre 6 y 15 min. Ambos se aplican en caliente aunque el canal esté escuchando.
-- **Perfiles**: lista con filtros por tags. La ficha de cada perfil muestra su **Actividad** (lo que la IA pensaba
-  decir, por canal y transmisión, con enlace al minuto exacto de la transcripción), su **Personalidad** (el system
-  prompt) y sus **Ajustes** de navegador.
-- **Navegadores**: lanzamiento escalonado en lote y lista de navegadores abiertos con su endpoint CDP.
+- **Perfiles**: lista con filtros por tags. La ficha de cada perfil muestra su **Actividad** (mensajes generados,
+  resultado del envío al chat y enlace al minuto exacto de la transcripción), su **Personalidad** (el system prompt) y
+  sus **Ajustes** de navegador.
+- **Navegadores**: lanzamiento escalonado en lote y lista de navegadores abiertos con su endpoint CDP. Los lotes se
+  llaman `canal · fecha · código`. **Regla del sistema: todo navegador abierto en la URL de un canal tiene que tener ese
+  canal escuchándose** para que lo que pasa en el directo llegue a los modelos. Al lanzar un lote con URL (de un canal
+  guardado o escrita a mano, que se guarda como canal) los perfiles empiezan a escuchar en el acto, y un **vigilante**
+  (`ListenGuard`, cada 30 s y al abrirse cualquier sesión) lo repara solo si algo falla: si el canal no escucha, Listen
+  perdió el stream o un perfil con el navegador abierto no participa, lanza una única escucha por canal. Si no puede
+  (Listen apagado), lo anota en el canal y reintenta a los 2 min. Un navegador abierto sin URL cuenta como el canal de
+  su primera URL de inicio guardada.
 - **Ajustes**: conexión con Donut y estado de Swarm Listen y Swarm Agents.
 
 Tras `pnpm build` basta con recargar la página: el Hub sirve la UI nueva sin reiniciarse.
@@ -38,9 +47,10 @@ probabilística, con cooldowns aleatorios, límite global y anti-duplicación, g
 `{agent_id, text, delay_ms}` a una cola local. Puerto 8792.
 
 Y **[Swarm Worker](worker/README.md)** (fase 4): worker ligero en Node.js (`playwright-core` sobre CDP) que se conecta
-a sesiones de navegador ya abiertas por `session_id`, consume eventos `{session_id, target_selector, text, typing_speed_ms}`
-desde HTTP, WebSocket o Redis Streams, simula escritura natural con jitter y ofrece lectura pasiva del DOM con
-`MutationObserver`. Puerto 8793. Diseño: [`docs/worker-architecture.md`](docs/worker-architecture.md).
+a sesiones de navegador ya abiertas por `session_id`. El Hub le reenvía las salidas de Agents para escribirlas y enviarlas
+en el chat (`HUB_WORKER_URL=http://127.0.0.1:8793`), con espera de reacción, escritura natural y Enter final. También
+acepta trabajos `{session_id, target_selector, text, typing_speed_ms}` desde HTTP, WebSocket o Redis Streams y ofrece
+lectura pasiva del DOM con `MutationObserver`. Diseño: [`docs/worker-architecture.md`](docs/worker-architecture.md).
 
 ## Requisitos
 

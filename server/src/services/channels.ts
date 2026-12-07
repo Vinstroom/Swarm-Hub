@@ -82,6 +82,9 @@ export interface ChannelRow {
   browser_batch_id: string | null;
   context: string;
   frequency: Frequency;
+  /** Última reparación automática del vigilante de escucha (null = nunca hizo falta). */
+  guard_note: string | null;
+  guard_at: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -320,6 +323,17 @@ export class ChannelService {
       .get(b.id) as { open: number };
     const { total } = this.#db.prepare('SELECT count(*) AS total FROM launch_jobs WHERE batch_id = ?').get(b.id) as { total: number };
     return { batch_id: b.id, batch_status: b.status, open, total };
+  }
+
+  profileIdsOf(id: string): string[] {
+    return (this.#db.prepare('SELECT profile_id FROM channel_profiles WHERE channel_id = ?').all(id) as { profile_id: string }[]).map(
+      (r) => r.profile_id,
+    );
+  }
+
+  markGuard(id: string, note: string) {
+    this.#db.prepare('UPDATE channels SET guard_note = ?, guard_at = ? WHERE id = ?').run(note, nowIso(), id);
+    this.#changed(id);
   }
 
   setBrowserBatch(id: string, batchId: string | null) {

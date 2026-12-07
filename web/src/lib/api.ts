@@ -158,6 +158,9 @@ export interface Batch {
   counts: Record<string, number>;
   total: number;
   wait_reason: string | null;
+  /** Solo en la respuesta al crear: el canal que se escucha (todo lote con URL escucha) y, si falló, el motivo. */
+  listen_channel?: { id: string; name: string } | null;
+  listen_error?: string | null;
   swarm?: {
     stream_url: string;
     stream_id: string | null;
@@ -261,6 +264,9 @@ export interface Channel {
   context: string;
   /** Con qué frecuencia escriben los perfiles que lo escuchan. */
   frequency: Frequency;
+  /** Última reparación automática del vigilante de escucha (hay navegadores abiertos y el canal no escuchaba). */
+  guard_note: string | null;
+  guard_at: string | null;
   /** Navegadores abiertos al empezar a escuchar ("también abrir navegadores"). */
   browsers: { batch_id: string; batch_status: string; open: number; total: number } | null;
   created_at: string;
@@ -304,4 +310,5 @@ export interface Timeline {
 export interface SwarmStatus {
   listen: { configured: boolean; ok: boolean; url: string | null };
   agents: { configured: boolean; ok: boolean; url: string | null };
+  worker: { configured: boolean; ok: boolean; url: string | null };
 }

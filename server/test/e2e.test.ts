@@ -460,11 +460,13 @@ describe('Swarm Hub E2E (mock Donut)', () => {
         const list = (await fetch(`${swarmUrl}/api/v1/profiles/${profile.id}/logs`).then((r) => r.json())) as Array<{
           text: string;
           trigger_text: string;
+          reason: string | null;
         }>;
         return list.length > 0 ? list : undefined;
       });
       assert.equal(logs[0].text, 'Otra subida más, qué sorpresa…');
       assert.equal(logs[0].trigger_text, 'Suben los precios del transporte mañana.');
+      assert.equal(logs[0].reason, null, 'logs_only nunca intenta escribir en un chat');
 
       const stopRes = await fetch(`${swarmUrl}/api/v1/batches/${batch.id}/stop-all`, { method: 'POST', body: '{}' , headers: { 'content-type': 'application/json' }});
       assert.equal(stopRes.status, 200);

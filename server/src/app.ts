@@ -15,6 +15,7 @@ import { HubError, isLoopbackHost } from './lib/util.ts';
 import { registerRoutes } from './routes/api.ts';
 import { ChannelService } from './services/channels.ts';
 import { Launcher } from './services/launcher.ts';
+import { ListenGuard } from './services/listen_guard.ts';
 import { ProfileService } from './services/profiles.ts';
 import { Reconciler } from './services/reconciler.ts';
 import { SessionService } from './services/sessions.ts';
@@ -34,6 +35,7 @@ export interface Hub {
   sessions: SessionService;
   channels: ChannelService;
   swarm: SwarmBridge;
+  guard: ListenGuard;
   launcher: Launcher;
   reconciler: Reconciler;
 }
@@ -50,10 +52,16 @@ export function createHub(cfg: HubConfig, opts: { engine?: BrowserEngine; db?: D
   profiles.stopSession = (id) => sessions.stopProfile(id);
   const channels = new ChannelService(db, events);
   channels.adoptLegacy();
-  const swarm = new SwarmBridge(db, events, channels, { listenUrl: cfg.listenUrl, agentsUrl: cfg.agentsUrl });
+  const swarm = new SwarmBridge(db, events, channels, {
+    listenUrl: cfg.listenUrl,
+    agentsUrl: cfg.agentsUrl,
+    workerUrl: cfg.workerUrl,
+    workerToken: cfg.workerToken,
+  });
   const launcher = new Launcher({ db, engine, profiles, sessions, settings, monitor, events, swarm, channels });
   const reconciler = new Reconciler(engine, profiles, sessions, events);
-  return { cfg, db, engine, events, monitor, settings, tags, profiles, sessions, channels, swarm, launcher, reconciler };
+  const guard = new ListenGuard({ db, channels, swarm, events });
+  return { cfg, db, engine, events, monitor, settings, tags, profiles, sessions, channels, swarm, guard, launcher, reconciler };
 }
 
 export async function buildServer(hub: Hub): Promise<FastifyInstance> {
@@ -146,9 +154,11 @@ export function startBackground(hub: Hub) {
   hub.launcher.recover();
   hub.reconciler.start({ reconcileMs: hub.cfg.reconcileIntervalMs, watchMs: hub.cfg.watchIntervalMs });
   hub.swarm.start();
+  hub.guard.start();
 }
 
 export function stopBackground(hub: Hub) {
+  hub.guard.stop();
   hub.swarm.stop();
   hub.reconciler.stop();
   hub.launcher.shutdown();

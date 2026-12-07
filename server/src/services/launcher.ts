@@ -153,7 +153,10 @@ export class Launcher {
     const profile = this.#launchableProfile(profileId);
     const existing = this.#sessions.activeFor(profileId);
     if (existing) {
-      if (opts.url) await this.#engine.openUrl(profile.donut_id!, opts.url);
+      if (opts.url) {
+        await this.#engine.openUrl(profile.donut_id!, opts.url);
+        this.#sessions.setTargetUrl(existing.id, opts.url);
+      }
       return existing;
     }
     const max = this.#settings.maxInstances;
@@ -190,6 +193,7 @@ export class Launcher {
       return this.#sessions.register({
         profileId: profile.id,
         batchId: opts.batchId,
+        targetUrl: opts.url ?? null,
         donutId: profile.donut_id!,
         cdpPort: r.cdpPort,
         wsPath: new URL(version.webSocketDebuggerUrl).pathname,
@@ -216,12 +220,16 @@ export class Launcher {
         logsOnly ? 'Ningún perfil coincide con la selección' : 'Ningún perfil (sincronizado con Donut) coincide con el filtro',
       );
     }
-    // Canal de destino: el elegido por id o, si solo hay URL, el que la tenga guardada.
-    const channel = input.channel_id
+    // Canal de destino: el elegido por id o, si solo hay URL, el que la tenga guardada. Una URL web que no sea de ningún
+    // canal se guarda como canal nuevo: todo navegador que se abre en una URL tiene que tener algo que la escuche.
+    let channel = input.channel_id
       ? (this.#channels?.row(input.channel_id) ?? null)
       : input.target_url
         ? (this.#channels?.byUrl(input.target_url) ?? null)
         : null;
+    if (!channel && input.target_url && /^https?:\/\//i.test(input.target_url) && this.#channels) {
+      channel = this.#channels.ensureForUrl(input.target_url);
+    }
     const targetUrl = input.target_url ?? (channel && /^https?:\/\//i.test(channel.url) ? channel.url : null);
     const streamUrl = input.swarm?.stream_url ?? targetUrl ?? null;
     if (swarmEnabled && (!streamUrl || streamUrl === 'about:blank')) {
@@ -276,7 +284,25 @@ export class Launcher {
       await this.start(id);
     }
     this.#events.emit({ type: 'batch.updated', batchId: id });
-    return await this.get(id);
+
+    // Siempre se escucha: el canal empieza a escuchar con los perfiles del lote. Si falla (p. ej. Listen apagado) el lote
+    // ya está creado: se devuelve el motivo y el vigilante (ListenGuard) lo reintenta solo.
+    let listenError: string | null = null;
+    // logs_only ya inició su stream en startBatchSwarm: no debe abrir otra referencia desde el canal, pues impediría
+    // liberarlo al detener el lote.
+    if (channel && !logsOnly) {
+      try {
+        if (!this.#swarm) throw new HubError(503, 'swarm_unconfigured', 'La escucha no está disponible');
+        await this.#swarm.startChannel(channel.id, ids);
+      } catch (err) {
+        listenError = errorMessage(err);
+      }
+    }
+    return {
+      ...(await this.get(id)),
+      listen_error: listenError,
+      listen_channel: channel ? { id: channel.id, name: channel.name } : null,
+    };
   }
 
   #batch(id: string): BatchRow | undefined {
@@ -556,6 +582,7 @@ export class Launcher {
         if (b.on_existing === 'attach') {
           if (b.target_url) await this.#engine.openUrl(profile.donut_id!, b.target_url).catch(() => {});
           this.#db.prepare('UPDATE browser_sessions SET batch_id = ? WHERE id = ?').run(b.id, existing.id);
+          this.#sessions.setTargetUrl(existing.id, b.target_url);
           return finish('running', { session_id: existing.id });
         }
         await this.#sessions.stopProfile(profile.id); // restart

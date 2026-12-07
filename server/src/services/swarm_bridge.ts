@@ -3,7 +3,7 @@ import WebSocket from 'ws';
 import { nowIso, type Db } from '../db/db.ts';
 import type { EventBus } from '../lib/events.ts';
 import { errorMessage, HubError, sleep } from '../lib/util.ts';
-import { FREQUENCY_ORDER, FREQUENCY_PRESETS, type ChannelRow, type ChannelService, type Frequency } from './channels.ts';
+import { FREQUENCY_ORDER, FREQUENCY_PRESETS, type ChannelRow, type ChannelService, type Frequency, type Platform } from './channels.ts';
 
 export interface BotLogRow {
   id: string;
@@ -80,13 +80,44 @@ interface ListenMessage {
 /** Decisiones de Agents que guardamos como "lo pensó pero no lo dijo" (solo las que traen texto). */
 const DISCARD_REASONS = new Set(['duplicate']);
 
+export interface ChatTarget {
+  selector: string;
+  urlMatch: string;
+}
+
+/** Selectores de los editores de chat soportados. YouTube lo aloja en un iframe; Worker busca en todos los frames. */
+export function chatTargetFor(platform: Platform): ChatTarget | null {
+  switch (platform) {
+    case 'twitch':
+      return {
+        selector: '[data-a-target="chat-input"], textarea[data-test-selector="chat-input"]',
+        urlMatch: 'twitch.tv',
+      };
+    case 'youtube':
+      return {
+        selector: '.yt-live-chat-text-input-field-renderer#input, ytd-live-chat-renderer #input[contenteditable="true"]',
+        urlMatch: 'youtube.com',
+      };
+    case 'kick':
+      return {
+        selector: 'div.editor-input[contenteditable="true"], [data-testid="chat-input"], #message-input',
+        urlMatch: 'kick.com',
+      };
+    default:
+      return null;
+  }
+}
+
 export class SwarmBridge {
   #db: Db;
   #events: EventBus;
   #channels: ChannelService;
   #listenUrl: string | null;
   #agentsUrl: string | null;
+  #workerUrl: string | null;
+  #workerToken: string | null;
   #sockets = new Set<WebSocket>();
+  #deliveryAborts = new Map<string, AbortController>();
   #abort: AbortController | null = null;
   #timers: NodeJS.Timeout[] = [];
   #syncChain: Promise<void> = Promise.resolve();
@@ -95,13 +126,15 @@ export class SwarmBridge {
     db: Db,
     events: EventBus,
     channels: ChannelService,
-    opts: { listenUrl: string | null; agentsUrl: string | null },
+    opts: { listenUrl: string | null; agentsUrl: string | null; workerUrl: string | null; workerToken: string | null },
   ) {
     this.#db = db;
     this.#events = events;
     this.#channels = channels;
     this.#listenUrl = opts.listenUrl ? opts.listenUrl.replace(/\/+$/, '') : null;
     this.#agentsUrl = opts.agentsUrl ? opts.agentsUrl.replace(/\/+$/, '') : null;
+    this.#workerUrl = opts.workerUrl ? opts.workerUrl.replace(/\/+$/, '') : null;
+    this.#workerToken = opts.workerToken;
   }
 
   start(): void {
@@ -130,6 +163,9 @@ export class SwarmBridge {
   stop(): void {
     this.#abort?.abort();
     this.#abort = null;
+    for (const controller of this.#deliveryAborts.values()) controller.abort();
+    this.#deliveryAborts.clear();
+    this.#failPendingChats(null, 'El Hub se detuvo antes de enviar el mensaje');
     for (const t of this.#timers) clearInterval(t);
     this.#timers = [];
     for (const ws of this.#sockets) ws.close(1000, 'hub shutdown');
@@ -146,8 +182,8 @@ export class SwarmBridge {
         return { configured: true, ok: false, url };
       }
     };
-    const [listen, agents] = await Promise.all([ping(this.#listenUrl), ping(this.#agentsUrl)]);
-    return { listen, agents };
+    const [listen, agents, worker] = await Promise.all([ping(this.#listenUrl), ping(this.#agentsUrl), ping(this.#workerUrl)]);
+    return { listen, agents, worker };
   }
 
   // ----- logs de perfiles ------------------------------------------------------
@@ -221,6 +257,7 @@ export class SwarmBridge {
 
   async stopChannel(channelId: string): Promise<ChannelRow> {
     const c = this.#channels.row(channelId);
+    if (c.stream_id) this.#cancelChatDeliveries(c.stream_id, 'La escucha se detuvo antes de enviar el mensaje');
     this.#channels.setListenState(channelId, 'idle');
     if (c.stream_id) {
       // Un lote antiguo con escucha sobre este mismo stream también cuenta como "escuchar este canal": si no se
@@ -371,6 +408,7 @@ export class SwarmBridge {
     const row = this.getBatchSwarm(batchId);
     if (!row || row.status === 'stopped') return;
 
+    if (row.stream_id) this.#cancelChatDeliveries(row.stream_id, 'El lote se detuvo antes de enviar el mensaje');
     this.#db
       .prepare("UPDATE batch_swarms SET status = 'stopped', updated_at = ? WHERE batch_id = ?")
       .run(nowIso(), batchId);
@@ -562,25 +600,31 @@ export class SwarmBridge {
 
     const swarm = msg.stream_id
       ? (this.#db
-          .prepare("SELECT batch_id, stream_url FROM batch_swarms WHERE stream_id = ? AND status = 'active' ORDER BY updated_at DESC LIMIT 1")
-          .get(msg.stream_id) as { batch_id: string; stream_url: string } | undefined)
+          .prepare(
+            "SELECT batch_id, stream_url, mode, target_selector FROM batch_swarms WHERE stream_id = ? AND status = 'active' ORDER BY updated_at DESC LIMIT 1",
+          )
+          .get(msg.stream_id) as
+          | { batch_id: string; stream_url: string; mode: 'logs_only' | 'browser_and_logs'; target_selector: string | null }
+          | undefined)
       : undefined;
     const channel = msg.stream_id
       ? (this.#channels.byStreamId(msg.stream_id) ?? (swarm ? this.#channels.ensureForUrl(swarm.stream_url, msg.stream_id) : null))
       : null;
+    const wantsChat = isOutput && (swarm?.mode === 'browser_and_logs' || !!channel?.browser_batch_id);
 
     const createdAt = msg.created_at || msg.at || nowIso();
     const broadcastId = channel ? this.#channels.touch(channel.id, createdAt) : null;
     const triggerText = typeof msg.trigger === 'string' ? msg.trigger : (msg.trigger?.text ?? null);
+    const logId = msg.id || randomUUID();
 
-    this.#db
+    const inserted = this.#db
       .prepare(
         `INSERT OR IGNORE INTO profile_bot_logs(id, profile_id, batch_id, stream_id, stream_url, channel_id, broadcast_id, text,
            trigger_text, delay_ms, model, status, reason, detail, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
-        msg.id || randomUUID(),
+        logId,
         profile.id,
         swarm?.batch_id ?? null,
         msg.stream_id ?? null,
@@ -592,7 +636,7 @@ export class SwarmBridge {
         msg.delay_ms ?? null,
         msg.llm?.model ?? null,
         isOutput ? 'emitted' : 'discarded',
-        isOutput ? null : (msg.reason ?? null),
+        isOutput ? (wantsChat ? 'chat_pending' : null) : (msg.reason ?? null),
         isOutput ? null : msg.similar_to ? `Parecido a: «${msg.similar_to}»${msg.by ? ` (${msg.by})` : ''}` : null,
         new Date(Date.parse(createdAt) || Date.now()).toISOString(),
       );
@@ -600,5 +644,150 @@ export class SwarmBridge {
     this.#events.emit({ type: 'profile.log', profileId: profile.id });
     this.#events.emit({ type: 'profiles.changed', ids: [profile.id] });
     if (channel) this.#events.emit({ type: 'channel.activity', channelId: channel.id });
+
+    // INSERT OR IGNORE evita volver a enviar una salida repetida tras una reconexión de Agents.
+    if (!isOutput || !wantsChat || !Number(inserted.changes)) return;
+    const customTarget = swarm?.target_selector
+      ? { selector: swarm.target_selector, urlMatch: this.#hostForUrl(swarm.stream_url) }
+      : null;
+    void this.#deliverChat({
+      logId,
+      profileId: profile.id,
+      channelId: channel?.id ?? null,
+      batchId: swarm?.batch_id ?? channel?.browser_batch_id ?? null,
+      streamId: msg.stream_id ?? null,
+      text: msg.text,
+      delayMs: Math.max(0, msg.delay_ms ?? 0),
+      target: customTarget ?? (channel ? chatTargetFor(channel.platform) : null),
+    });
+  }
+
+  #chatDeliverySignal(streamId: string): AbortSignal {
+    let controller = this.#deliveryAborts.get(streamId);
+    if (!controller) {
+      controller = new AbortController();
+      this.#deliveryAborts.set(streamId, controller);
+    }
+    return this.#abort ? AbortSignal.any([this.#abort.signal, controller.signal]) : controller.signal;
+  }
+
+  #cancelChatDeliveries(streamId: string, detail: string): void {
+    this.#deliveryAborts.get(streamId)?.abort();
+    this.#deliveryAborts.delete(streamId);
+    this.#failPendingChats(streamId, detail);
+  }
+
+  #failPendingChats(streamId: string | null, detail: string): void {
+    const condition = streamId === null ? '' : ' AND stream_id = ?';
+    const params = streamId === null ? [] : [streamId];
+    const rows = this.#db
+      .prepare(`SELECT profile_id, channel_id FROM profile_bot_logs WHERE reason = 'chat_pending'${condition}`)
+      .all(...params) as Array<{ profile_id: string; channel_id: string | null }>;
+    if (!rows.length) return;
+    this.#db
+      .prepare(`UPDATE profile_bot_logs SET reason = 'chat_failed', detail = ? WHERE reason = 'chat_pending'${condition}`)
+      .run(detail, ...params);
+    for (const profileId of new Set(rows.map((r) => r.profile_id))) {
+      this.#events.emit({ type: 'profile.log', profileId });
+      this.#events.emit({ type: 'profiles.changed', ids: [profileId] });
+    }
+    for (const channelId of new Set(rows.map((r) => r.channel_id).filter((id): id is string => !!id))) {
+      this.#events.emit({ type: 'channel.activity', channelId });
+    }
+  }
+
+  #hostForUrl(raw: string): string {
+    try {
+      return new URL(raw).hostname;
+    } catch {
+      return raw;
+    }
+  }
+
+  /** Espera la reacción calculada por Agents y entrega el texto al chat mediante la sesión del mismo perfil. */
+  async #deliverChat(job: {
+    logId: string;
+    profileId: string;
+    channelId: string | null;
+    batchId: string | null;
+    streamId: string | null;
+    text: string;
+    delayMs: number;
+    target: ChatTarget | null;
+  }): Promise<void> {
+    try {
+      const signal = job.streamId ? this.#chatDeliverySignal(job.streamId) : this.#abort?.signal;
+      if (job.delayMs) await sleep(job.delayMs, signal);
+      if (signal?.aborted) throw new Error('La escucha se detuvo antes de enviar el mensaje');
+
+      const channelActive = job.channelId
+        ? this.#db
+            .prepare("SELECT 1 FROM channels WHERE id = ? AND stream_id = ? AND listen_state = 'listening'")
+            .get(job.channelId, job.streamId)
+        : null;
+      const batchActive = job.batchId
+        ? this.#db.prepare("SELECT 1 FROM batch_swarms WHERE batch_id = ? AND status = 'active'").get(job.batchId)
+        : null;
+      if (!channelActive && !batchActive) throw new Error('La escucha se detuvo antes de enviar el mensaje');
+      if (!this.#workerUrl) throw new Error('Swarm Worker no está configurado (HUB_WORKER_URL)');
+      if (!job.target) throw new Error('No hay un selector de chat configurado para esta plataforma');
+      if (!job.batchId) throw new Error('El canal no tiene un lote de navegadores asociado');
+
+      // El canal puede haber generado una salida mientras el lote todavía abre sus navegadores.
+      const deadline = Date.now() + 60_000;
+      let session: { id: string } | undefined;
+      while (!session && Date.now() < deadline) {
+        session = this.#db
+          .prepare("SELECT id FROM browser_sessions WHERE profile_id = ? AND batch_id = ? AND status = 'running'")
+          .get(job.profileId, job.batchId) as { id: string } | undefined;
+        if (!session) await sleep(500, signal);
+      }
+      if (!session) throw new Error('El perfil no tiene un navegador abierto en el canal');
+      if (signal?.aborted) throw new Error('La escucha se detuvo antes de enviar el mensaje');
+
+      const response = await fetch(`${this.#workerUrl}/api/v1/jobs?wait=true`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          ...(this.#workerToken ? { authorization: `Bearer ${this.#workerToken}` } : {}),
+        },
+        body: JSON.stringify({
+          id: `chat:${job.logId}`,
+          session_id: session.id,
+          target_selector: job.target.selector,
+          text: job.text,
+          typing_speed_ms: 65,
+          jitter_ratio: 0.35,
+          press_enter: true,
+          clear_first: false,
+          url_match: job.target.urlMatch,
+          timeout_ms: 15_000,
+          max_attempts: 2,
+        }),
+        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(120_000)]) : AbortSignal.timeout(120_000),
+      });
+      const result = (await response.json().catch(() => null)) as { status?: string; error?: string; message?: string } | null;
+      if (!response.ok || result?.status !== 'completed') {
+        throw new Error(result?.error ?? result?.message ?? `Swarm Worker (${response.status})`);
+      }
+      this.#finishChat(job, 'chat_sent', null);
+    } catch (err) {
+      if (this.#abort?.signal.aborted) return;
+      this.#finishChat(job, 'chat_failed', errorMessage(err).slice(0, 500));
+    }
+  }
+
+  #finishChat(
+    job: { logId: string; profileId: string; channelId: string | null },
+    reason: 'chat_sent' | 'chat_failed',
+    detail: string | null,
+  ): void {
+    const updated = this.#db
+      .prepare("UPDATE profile_bot_logs SET reason = ?, detail = ? WHERE id = ? AND reason = 'chat_pending'")
+      .run(reason, detail, job.logId);
+    if (!Number(updated.changes)) return;
+    this.#events.emit({ type: 'profile.log', profileId: job.profileId });
+    this.#events.emit({ type: 'profiles.changed', ids: [job.profileId] });
+    if (job.channelId) this.#events.emit({ type: 'channel.activity', channelId: job.channelId });
   }
 }

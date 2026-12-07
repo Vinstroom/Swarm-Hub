@@ -1,4 +1,4 @@
-import type { Page } from 'playwright-core';
+import type { Locator, Page } from 'playwright-core';
 import { abortError, sleep, type TypingJob } from './types.ts';
 
 const segmenter = new Intl.Segmenter('es', { granularity: 'grapheme' });
@@ -35,6 +35,28 @@ export interface TypingOutcome {
   duration_ms: number;
 }
 
+/** Busca el editor también en iframes (YouTube Live Chat) y espera a que la SPA lo haya montado. */
+async function findVisibleLocator(page: Page, selector: string, timeoutMs: number, signal?: AbortSignal): Promise<Locator> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    if (signal?.aborted) throw abortError();
+    for (const frame of page.frames()) {
+      try {
+        const matches = frame.locator(selector);
+        for (let i = 0; i < (await matches.count()); i++) {
+          const locator = matches.nth(i);
+          if (await locator.isVisible()) return locator;
+        }
+      } catch {
+        // El frame puede desaparecer durante una navegación; se vuelve a enumerar en el siguiente ciclo.
+      }
+    }
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw new Error(`Timeout ${timeoutMs}ms esperando el selector ${selector}`);
+    await sleep(Math.min(100, remaining), signal);
+  }
+}
+
 /**
  * Localiza el input/chat (`<input>`, `<textarea>` o `[contenteditable]`), lo enfoca y simula
  * pulsaciones naturales de teclado con jitter asíncrono (sin bloquear el event loop) antes de Enter.
@@ -49,8 +71,7 @@ export async function executeNaturalTyping(
 
   if (signal?.aborted) throw abortError();
 
-  const locator = page.locator(job.target_selector).first();
-  await locator.waitFor({ state: 'visible', timeout: timeoutMs });
+  const locator = await findVisibleLocator(page, job.target_selector, timeoutMs, signal);
   if (signal?.aborted) throw abortError();
 
   await locator.scrollIntoViewIfNeeded({ timeout: timeoutMs });

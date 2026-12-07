@@ -17,6 +17,8 @@ export interface SessionRow {
   browser_version: string | null;
   headless: number;
   attached: number;
+  /** URL a la que se abrió el navegador (null = las URLs de inicio del perfil). */
+  target_url: string | null;
   status: 'running' | 'stopping' | 'ended';
   started_at: string;
   last_seen_at: string | null;
@@ -106,12 +108,14 @@ export class SessionService {
     browserVersion: string | null;
     headless: boolean;
     attached: boolean;
+    targetUrl?: string | null;
   }): SessionRow {
     const existing = this.activeFor(input.profileId);
     if (existing && existing.cdp_port === input.cdpPort && existing.ws_path === input.wsPath) {
       if (input.batchId && existing.batch_id !== input.batchId) {
         this.#db.prepare('UPDATE browser_sessions SET batch_id = ? WHERE id = ?').run(input.batchId, existing.id);
       }
+      this.setTargetUrl(existing.id, input.targetUrl);
       return this.row(existing.id)!;
     }
     if (existing) this.end(existing.id, 'replaced');
@@ -122,8 +126,8 @@ export class SessionService {
       this.#db
         .prepare(
           `INSERT INTO browser_sessions(id, profile_id, batch_id, donut_id, cdp_port, ws_path, browser_version,
-             headless, attached, status, started_at, last_seen_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?)`,
+             headless, attached, status, started_at, last_seen_at, target_url)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, ?)`,
         )
         .run(
           id,
@@ -137,12 +141,18 @@ export class SessionService {
           input.attached ? 1 : 0,
           now,
           now,
+          input.targetUrl ?? null,
         );
       this.#db.prepare('UPDATE profiles SET last_launched_at = ? WHERE id = ?').run(now, input.profileId);
     });
     this.#events.emit({ type: 'session.started', sessionId: id, profileId: input.profileId });
     this.#events.emit({ type: 'profiles.changed', ids: [input.profileId] });
     return this.row(id)!;
+  }
+
+  /** Recuerda la URL a la que se abrió (o se llevó) el navegador. Sin URL no cambia nada. */
+  setTargetUrl(id: string, url: string | null | undefined) {
+    if (url) this.#db.prepare('UPDATE browser_sessions SET target_url = ? WHERE id = ?').run(url, id);
   }
 
   end(id: string, reason: string) {

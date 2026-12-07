@@ -91,8 +91,9 @@ export function SettingsPage() {
           title="Transcripción e IA"
           description={
             <>
-              Swarm Listen transcribe los canales y Swarm Agents genera los mensajes. Se configuran con <code className="text-fg">HUB_LISTEN_URL</code> y{' '}
-              <code className="text-fg">HUB_AGENTS_URL</code> en <code className="text-fg">.env</code>.
+              Swarm Listen transcribe los canales, Swarm Agents genera los mensajes y Swarm Worker los escribe y envía en el chat. Se configuran con{' '}
+              <code className="text-fg">HUB_LISTEN_URL</code>, <code className="text-fg">HUB_AGENTS_URL</code> y <code className="text-fg">HUB_WORKER_URL</code> en{' '}
+              <code className="text-fg">.env</code>.
             </>
           }
         >
@@ -101,6 +102,7 @@ export function SettingsPage() {
               [
                 ['Swarm Listen', 'Transcripción en vivo', sw?.listen],
                 ['Swarm Agents', 'Mensajes de la IA', sw?.agents],
+                ['Swarm Worker', 'Escritura y envío al chat', sw?.worker],
               ] as const
             ).map(([name, role, st]) => (
               <div key={name} className="flex flex-wrap items-center gap-x-4 gap-y-1">

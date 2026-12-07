@@ -4,7 +4,7 @@ import path from 'node:path';
 
 export type Db = DatabaseSync;
 
-const MIGRATIONS = ['001_init.sql', '002_bot_logs.sql', '003_channels.sql', '004_channel_browsers.sql', '005_channel_context.sql'];
+const MIGRATIONS = ['001_init.sql', '002_bot_logs.sql', '003_channels.sql', '004_channel_browsers.sql', '005_channel_context.sql', '006_listen_guard.sql'];
 
 export function openDb(file: string): Db {
   if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });

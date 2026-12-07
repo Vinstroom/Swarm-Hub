@@ -295,7 +295,7 @@ function Activity({ profile }: { profile: Profile }) {
           </Empty>
         ) : (
           <Empty icon={MessageSquareText} title="Todavía no ha dicho nada">
-            Cuando este perfil escuche un canal, aquí verás lo que la IA pensó decir y qué frase lo provocó.
+            Cuando este perfil escuche un canal, aquí verás los mensajes que generó, si se enviaron al chat y qué frase los provocó.
           </Empty>
         )
       ) : (
@@ -335,6 +335,7 @@ function Activity({ profile }: { profile: Profile }) {
 
 function LogEntry({ l }: { l: BotLog }) {
   const discarded = l.status === 'discarded';
+  const failed = l.reason === 'chat_failed';
   return (
     <li className="grid gap-1.5 px-5 py-4 sm:grid-cols-[4.5rem_1fr] sm:gap-4">
       <time dateTime={l.created_at} title={new Date(l.created_at).toLocaleString('es')} className="pt-0.5 text-sm text-fg-subtle tabular-nums">
@@ -353,6 +354,12 @@ function LogEntry({ l }: { l: BotLog }) {
               Descartado{l.reason === 'duplicate' ? ' por repetido' : ''}
               {l.detail ? ` · ${l.detail}` : ''}
             </span>
+          ) : l.reason === 'chat_sent' ? (
+            <span className="text-accent">Enviado al chat</span>
+          ) : l.reason === 'chat_pending' ? (
+            <span className="text-warn">Esperando para enviar al chat</span>
+          ) : failed ? (
+            <span className="text-danger">No se pudo enviar al chat{l.detail ? ` · ${l.detail}` : ''}</span>
           ) : (
             <span>Pensaba decirlo{l.delay_ms ? ` a los ${Math.round(l.delay_ms / 1000)} s` : ''}</span>
           )}

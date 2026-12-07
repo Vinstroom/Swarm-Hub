@@ -141,6 +141,9 @@ const CHAT_HTML = `<!doctype html>
 </body>
 </html>`;
 
+const FRAME_INPUT_HTML = `<!doctype html><html><body><div id="frame-input" hidden></div><div id="frame-input" contenteditable="true" role="textbox"></div></body></html>`;
+const FRAME_CHAT_HTML = `<!doctype html><html><body><iframe src="/frame-input"></iframe></body></html>`;
+
 const CHROME = findChrome();
 
 test(
@@ -153,6 +156,14 @@ test(
       if (req.url === '/chat') {
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
         return res.end(CHAT_HTML);
+      }
+      if (req.url === '/frame-chat') {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        return res.end(FRAME_CHAT_HTML);
+      }
+      if (req.url === '/frame-input') {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        return res.end(FRAME_INPUT_HTML);
       }
       if (req.url === '/webhook' && req.method === 'POST') {
         let body = '';
@@ -286,6 +297,28 @@ test(
 
       // C) Recarga de página: el MutationObserver se re-adjunta automáticamente.
       const page1 = await worker.pool.getPage('sess-1', '/chat');
+
+      // El editor puede estar dentro de un iframe, como el chat en vivo de YouTube.
+      const framePage = await page1.context().newPage();
+      await framePage.goto(`${chatUrl.replace('/chat', '/frame-chat')}`);
+      const frameJob = await fetch(`${base}/api/v1/jobs?wait=true`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          session_id: 'sess-1',
+          target_selector: '#frame-input',
+          text: 'mensaje dentro del iframe',
+          typing_speed_ms: 0,
+          press_enter: false,
+          url_match: '/frame-chat',
+          max_attempts: 1,
+        }),
+      }).then((r) => r.json() as Promise<{ status: string }>);
+      assert.equal(frameJob.status, 'completed');
+      const editor = framePage.frameLocator('iframe').locator('#frame-input').last();
+      assert.equal(await editor.textContent(), 'mensaje dentro del iframe');
+      await framePage.close();
+
       await page1.reload({ waitUntil: 'load' });
       await sleep(150);
       await page1.evaluate(() => (window as unknown as { __pushExternal: (t: string) => void }).__pushExternal('post-reload-msg'));

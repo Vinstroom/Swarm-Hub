@@ -35,12 +35,20 @@ function Highlight({ text, query }: { text: string; query: string }) {
   return <>{parts}</>;
 }
 
+function deliveryLabel(it: MessageItem): string {
+  if (it.status === 'discarded') return 'pensó decir, pero se descartó por repetido';
+  if (it.reason === 'chat_sent') return 'enviado al chat';
+  if (it.reason === 'chat_pending') return 'esperando para enviar al chat';
+  if (it.reason === 'chat_failed') return 'no se pudo enviar al chat';
+  return 'pensó decir';
+}
+
 function toText(items: TimelineItem[]): string {
   return items
     .map((it) =>
       it.kind === 'transcript'
         ? `[${clock(it.at)}] ${it.text}`
-        : `[${clock(it.at)}] (IA${it.status === 'discarded' ? ', descartado' : ''}) ${it.profile_name ?? 'Perfil'}: ${it.text}`,
+        : `[${clock(it.at)}] (IA, ${deliveryLabel(it)}) ${it.profile_name ?? 'Perfil'}: ${it.text}`,
     )
     .join('\n');
 }
@@ -257,18 +265,13 @@ export function BroadcastPage() {
 
 function MessageRow({ it, query, focused }: { it: MessageItem; query: string; focused: boolean }) {
   const discarded = it.status === 'discarded';
+  const failed = it.reason === 'chat_failed';
   return (
     <li id={`it-${it.id}`} className={cx('grid grid-cols-[5.5rem_1fr] gap-3 rounded px-2 py-1.5 transition-colors', focused && 'bg-accent-soft')}>
       <time dateTime={it.at} className="pt-2.5 font-mono text-xs text-fg-subtle tabular-nums">
         {clock(it.at)}
       </time>
-      <div
-        className={cx(
-          'my-0.5 rounded-md border-l-2 bg-surface px-3 py-2',
-          discarded ? 'border-line-strong' : 'border-accent',
-        )}
-        title={it.trigger_text ? `Reaccionó a: «${it.trigger_text}»` : undefined}
-      >
+      <div className="my-0.5 rounded-md bg-surface px-3 py-2" title={it.trigger_text ? `Reaccionó a: «${it.trigger_text}»` : undefined}>
         <div className="flex flex-wrap items-baseline gap-x-2 text-xs">
           {it.profile_name ? (
             <Link to={`/perfiles/${it.profile_id}`} className="font-semibold text-fg hover:text-accent">
@@ -277,12 +280,18 @@ function MessageRow({ it, query, focused }: { it: MessageItem; query: string; fo
           ) : (
             <span className="font-semibold text-fg">Perfil eliminado</span>
           )}
-          <span className="text-fg-subtle">{discarded ? 'pensó decir, pero se descartó por repetido' : 'pensó decir'}</span>
+          <span
+            className={
+              failed ? 'text-danger' : it.reason === 'chat_pending' ? 'text-warn' : it.reason === 'chat_sent' ? 'text-accent' : 'text-fg-subtle'
+            }
+          >
+            {deliveryLabel(it)}
+          </span>
         </div>
         <p className={cx('mt-0.5 text-sm', discarded ? 'text-fg-subtle' : 'text-fg')}>
           <Highlight text={it.text} query={query} />
         </p>
-        {discarded && it.detail && <p className="mt-1 text-xs text-fg-subtle">{it.detail}</p>}
+        {(discarded || failed) && it.detail && <p className={cx('mt-1 text-xs', failed ? 'text-danger' : 'text-fg-subtle')}>{it.detail}</p>}
       </div>
     </li>
   );

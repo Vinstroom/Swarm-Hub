@@ -78,6 +78,7 @@ export function LauncherPage({ preset, clearPreset }: { preset: LaunchPreset | n
   const [query, setQuery] = useState('');
   // '' = cada perfil abre sus URLs de inicio · CUSTOM_URL = otra URL escrita a mano · otro valor = id de un canal guardado
   const [target, setTarget] = useState('');
+  const [result, setResult] = useState<{ channel: { id: string; name: string }; error: string | null; count: number } | null>(null);
   const [url, setUrl] = useState('');
   const [headless, setHeadless] = useState(false);
   const [onExisting, setOnExisting] = useState<'attach' | 'skip' | 'restart'>('attach');
@@ -134,6 +135,7 @@ export function LauncherPage({ preset, clearPreset }: { preset: LaunchPreset | n
   const openable = useMemo(() => (channelsQ.data ?? []).filter((c) => /^https?:\/\//i.test(c.url)), [channelsQ.data]);
   const chosen = openable.find((c) => c.id === target) ?? null;
   const urlInvalid = target === CUSTOM_URL && url.trim() !== '' && !/^https?:\/\/\S+$/i.test(url.trim());
+  const willListen = !!chosen || (target === CUSTOM_URL && url.trim() !== '' && !urlInvalid);
 
   const create = useMutation({
     mutationFn: () =>
@@ -144,8 +146,12 @@ export function LauncherPage({ preset, clearPreset }: { preset: LaunchPreset | n
         on_existing: onExisting,
         ...nums,
       }),
-    onSuccess: () => {
+    onMutate: () => setResult(null),
+    onSuccess: (batch) => {
       void qc.invalidateQueries({ queryKey: ['batches'] });
+      void qc.invalidateQueries({ queryKey: ['channels'] });
+      void qc.invalidateQueries({ queryKey: ['channel'] });
+      if (batch.listen_channel) setResult({ channel: batch.listen_channel, error: batch.listen_error ?? null, count: selectedCount });
       clearPreset();
     },
   });
@@ -275,10 +281,11 @@ export function LauncherPage({ preset, clearPreset }: { preset: LaunchPreset | n
             hint={
               chosen ? (
                 <>
-                  Abre <span className="text-fg-muted">{chosen.url}</span>. El lote se llamará «{chosen.name} · {todayLabel()} · código».
+                  Abre <span className="text-fg-muted">{chosen.url}</span>. El lote se llamará «{chosen.name} · {todayLabel()} · código» y los
+                  perfiles escucharán el canal automáticamente.
                 </>
               ) : target === CUSTOM_URL ? (
-                <>El lote se llamará «Lote · {todayLabel()} · código».</>
+                <>La URL se guardará como canal y los perfiles la escucharán automáticamente.</>
               ) : openable.length === 0 && !channelsQ.isLoading ? (
                 <>
                   Aún no tienes canales con página web.{' '}
@@ -288,7 +295,7 @@ export function LauncherPage({ preset, clearPreset }: { preset: LaunchPreset | n
                   para elegirlo aquí.
                 </>
               ) : (
-                'Cada perfil abre sus propias URLs de inicio.'
+                'Cada perfil abre sus propias URLs de inicio. Si alguna es de un canal guardado, también se escucha.'
               )
             }
           >
@@ -345,17 +352,34 @@ export function LauncherPage({ preset, clearPreset }: { preset: LaunchPreset | n
             </div>
           </details>
 
-          <p className="text-xs text-fg-subtle">
-            ¿Quieres que escuchen un stream? Hazlo desde{' '}
-            <Link to="/canales" className="text-accent hover:underline">
-              Canales
-            </Link>
-            : allí puedes abrir también sus navegadores.
-          </p>
           <ErrorBox error={create.error} />
           <Button variant="primary" icon={Rocket} disabled={!selectedCount || create.isPending || urlInvalid} onClick={() => create.mutate()}>
-            {create.isPending ? 'Creando…' : `Abrir ${selectedCount || ''} ${selectedCount === 1 ? 'perfil' : 'perfiles'}`}
+            {create.isPending
+              ? 'Creando…'
+              : `${willListen ? 'Abrir y escuchar con' : 'Abrir'} ${selectedCount || ''} ${selectedCount === 1 ? 'perfil' : 'perfiles'}`}
           </Button>
+          {result && !create.isPending && (
+            <div
+              role="status"
+              className={cx(
+                'rounded-md border px-3 py-2 text-sm',
+                result.error ? 'border-warn/30 bg-warn-soft text-warn' : 'border-line bg-raised text-fg-muted',
+              )}
+            >
+              {result.error ? (
+                <>
+                  Se abrieron los navegadores, pero la escucha de «{result.channel.name}» no pudo empezar: {result.error}. El Hub lo reintentará solo.
+                </>
+              ) : (
+                <>
+                  Escuchando «{result.channel.name}» con {result.count} {result.count === 1 ? 'perfil' : 'perfiles'}.{' '}
+                  <Link to={`/canales/${result.channel.id}`} className="text-accent hover:underline">
+                    Ver el canal
+                  </Link>
+                </>
+              )}
+            </div>
+          )}
         </div>
       </section>
 

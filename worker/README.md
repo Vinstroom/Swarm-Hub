@@ -22,7 +22,9 @@ cualquier Chrome/Wayfern con `--remote-debugging-port`).
 
 ### 1. Con Swarm Hub (resolución automática por `session_id`)
 
-Por defecto `WORKER_HUB_URL=http://127.0.0.1:8790`. Solo envía el evento con el `session_id` del Hub:
+Por defecto `WORKER_HUB_URL=http://127.0.0.1:8790` y el Hub usa `HUB_WORKER_URL=http://127.0.0.1:8793` para reenviar automáticamente las salidas de Agents al chat del canal. Si Worker tiene `WORKER_TOKEN`, el Hub usa ese mismo valor como Bearer token.
+
+También puedes enviar manualmente un evento con el `session_id` del Hub. El editor puede estar en el documento principal o dentro de un iframe (como YouTube Live Chat):
 
 ```bash
 curl -X POST "http://127.0.0.1:8793/api/v1/jobs?wait=true" \

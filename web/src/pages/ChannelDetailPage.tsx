@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, NavLink, Route, Routes, useNavigate, useParams } from 'react-router';
-import { ArrowLeft, AudioLines, ChevronRight, ExternalLink, MonitorPlay, Play, Square, Trash2, TriangleAlert } from 'lucide-react';
+import { ArrowLeft, AudioLines, ChevronRight, ExternalLink, MonitorPlay, Play, ShieldCheck, Square, Trash2, TriangleAlert } from 'lucide-react';
 import { api, ApiError, type Broadcast, type Channel, type Frequency, type SwarmStatus } from '../lib/api.ts';
 import { dayLabel, durationLabel, plural, timeLabel } from '../lib/format.ts';
 import { CONTEXT_EXAMPLE, CONTEXT_MAX_CHARS, ChannelStatus, FREQUENCY_OPTIONS, LANGUAGES, PLATFORM_LABEL, PlatformIcon } from '../components/channel.tsx';
 import { useDialogs } from '../components/dialogs.tsx';
 import { ProfilePicker } from '../components/ProfilePicker.tsx';
-import { Button, Card, Checkbox, Empty, ErrorBox, ErrorState, Field, Input, LoadingPage, LoadingRows, Modal, Select, Status, Textarea, cx, useTitle } from '../components/ui.tsx';
+import { Button, Card, Checkbox, Empty, ErrorBox, ErrorState, Field, Input, LoadingPage, LoadingRows, Modal, Select, Status, Textarea, cx, timeAgo, useTitle } from '../components/ui.tsx';
 
 const LISTEN_STATE: Record<string, string> = {
   live: 'Recibiendo audio',
@@ -169,6 +169,14 @@ export function ChannelDetailPage() {
             {c.listen_error}
           </div>
         )}
+        {c.guard_note && c.guard_at && Date.now() - new Date(c.guard_at).getTime() < 24 * 3600_000 && (
+          <div className="flex items-start gap-3 rounded-lg border border-line bg-surface px-4 py-3 text-sm text-fg-muted">
+            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-fg-subtle" aria-hidden />
+            <p className="min-w-0">
+              {c.guard_note} <span className="text-fg-subtle">· {timeAgo(c.guard_at)}</span>
+            </p>
+          </div>
+        )}
       </div>
 
       <AboutCard key={c.id} channel={c} />
@@ -227,7 +235,7 @@ function BroadcastList({ channel, onStart }: { channel: Channel; onStart: () => 
       >
         {channel.listen_state === 'listening'
           ? 'En cuanto Listen transcriba algo aparecerá aquí la transmisión de hoy.'
-          : 'Cada vez que escuches este canal se guardará una transmisión con su transcripción y lo que pensó decir cada perfil.'}
+          : 'Cada vez que escuches este canal se guardará una transmisión con su transcripción, los mensajes de la IA y el resultado de su envío al chat.'}
       </Empty>
     );
   }
@@ -279,7 +287,7 @@ function useInvalidateChannel(id: string) {
 function StartListeningDialog({ channel, onClose }: { channel: Channel; onClose: () => void }) {
   const invalidate = useInvalidateChannel(channel.id);
   const [selected, setSelected] = useState(() => new Set(channel.profile_ids));
-  const [openBrowsers, setOpenBrowsers] = useState(false);
+  const [openBrowsers, setOpenBrowsers] = useState(true);
   const [browsersError, setBrowsersError] = useState<string | null>(null);
   const swarm = useQuery({ queryKey: ['swarm-status'], queryFn: () => api.get<SwarmStatus>('/swarm/status') });
   const start = useMutation({
@@ -297,8 +305,8 @@ function StartListeningDialog({ channel, onClose }: { channel: Channel; onClose:
 
   if (browsersError) {
     return (
-      <Modal title="Escuchando, pero sin navegadores" onClose={onClose} footer={<Button variant="primary" onClick={onClose}>Entendido</Button>}>
-        <p className="text-sm text-fg-muted">El canal ya se está escuchando, pero no se pudieron abrir los navegadores:</p>
+      <Modal title="Escuchando, pero sin envío al chat" onClose={onClose} footer={<Button variant="primary" onClick={onClose}>Entendido</Button>}>
+        <p className="text-sm text-fg-muted">El canal ya se está escuchando, pero no se pudieron abrir los navegadores necesarios para enviar los mensajes al chat:</p>
         <p className="mt-2 text-sm text-warn">{browsersError}</p>
       </Modal>
     );
@@ -306,6 +314,7 @@ function StartListeningDialog({ channel, onClose }: { channel: Channel; onClose:
   const s = swarm.data;
   const listenDown = s && (!s.listen.configured || !s.listen.ok);
   const agentsDown = s && selected.size > 0 && (!s.agents.configured || !s.agents.ok);
+  const workerDown = s && selected.size > 0 && openBrowsers && (!s.worker.configured || !s.worker.ok);
 
   return (
     <Modal
@@ -325,16 +334,15 @@ function StartListeningDialog({ channel, onClose }: { channel: Channel; onClose:
     >
       <div className="grid gap-4">
         <p className="text-sm text-fg-muted">
-          Elige qué perfiles participan. Cada uno reaccionará a lo que se dice con su personalidad, y aquí verás lo que pensó decir. Sin perfiles, solo se
-          guarda la transcripción.
+          Elige qué perfiles participan. Cada uno reaccionará con su personalidad y escribirá y enviará el mensaje en el chat del streamer desde su propio navegador. Sin perfiles, solo se guarda la transcripción.
         </p>
         <ProfilePicker value={selected} onChange={setSelected} />
         <Checkbox
-          label="Abrir también sus navegadores en el canal"
+          label="Abrir sus navegadores y enviar los mensajes al chat"
           hint={
             selected.size
-              ? 'Se abren de forma escalonada en Donut, en la URL del canal. Al detener la escucha se cierran.'
-              : 'Elige al menos un perfil para abrir navegadores.'
+              ? 'Necesario para participar en el chat. Cada perfil debe tener sesión iniciada y permiso para escribir. Al detener la escucha se cierran.'
+              : 'Elige al menos un perfil para abrir navegadores y participar en el chat.'
           }
           checked={openBrowsers && selected.size > 0}
           onChange={setOpenBrowsers}
@@ -345,6 +353,7 @@ function StartListeningDialog({ channel, onClose }: { channel: Channel; onClose:
         {!listenDown && agentsDown && (
           <p className="text-sm text-warn">Swarm Agents no responde: se transcribirá, pero los perfiles no generarán mensajes.</p>
         )}
+        {workerDown && <p className="text-sm text-warn">Swarm Worker no responde: los mensajes no podrán enviarse al chat.</p>}
         <ErrorBox error={start.error} />
       </div>
     </Modal>
