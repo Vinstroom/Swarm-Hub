@@ -191,6 +191,15 @@ class Engine:
         st.busy = True
         return Decision(True, "respond", p=prob, roll=roll, mentioned=mentioned, reservation=rid)
 
+    def sampling_params(self, p: Persona) -> dict:
+        params = {"temperature": p.temperature, "max_tokens": max(p.max_tokens, self.s.llm_min_max_tokens)}
+        if self.s.llm_sampling_extras:
+            params.update(
+                top_p=p.top_p, presence_penalty=p.presence_penalty, frequency_penalty=p.frequency_penalty,
+                random_seed=self.rng.randint(0, 2**31 - 1),
+            )
+        return params
+
     def delay_ms(self, p: Persona, text: str, elapsed_s: float) -> int:
         reaction = self.rng.lognormvariate(math.log(p.reaction_median_s), 0.45)
         reaction = min(max(reaction, p.reaction_min_s), p.reaction_max_s)
@@ -209,12 +218,7 @@ class Engine:
             for attempts in (1, 2):
                 messages = build_messages(p, ev, ctx, self.dedup, retry=retry_hit, draft=draft)
                 async with self._sem:
-                    completion = await self.llm.complete(
-                        self.s.model, messages,
-                        temperature=p.temperature, top_p=p.top_p, max_tokens=p.max_tokens,
-                        presence_penalty=p.presence_penalty, frequency_penalty=p.frequency_penalty,
-                        random_seed=self.rng.randint(0, 2**31 - 1),
-                    )
+                    completion = await self.llm.complete(self.s.model, messages, **self.sampling_params(p))
                 st.prompt_tokens += completion.prompt_tokens
                 st.completion_tokens += completion.completion_tokens
                 text = clean_output(completion.text, p)

@@ -180,14 +180,14 @@ POST https://api.mistral.ai/v1/chat/completions
 Authorization: Bearer $MISTRAL_API_KEY
 
 {
-  "model": "<AGENTS_MODEL>",            // DeepSeek v4.1 Flash; se valida contra GET /v1/models al arrancar
+  "model": "deepseek-v4-1-flash-1017",  // DeepSeek V4.1 Flash en Mistral; se valida contra GET /v1/models al arrancar
   "messages": [ {system}, {user} ],
   "temperature": 0.9,                   // por persona
-  "top_p": 0.95,
-  "max_tokens": 120,                    // ≈ max_chars / 2.5, con margen
-  "presence_penalty": 0.4,              // desincentiva repetir temas
-  "frequency_penalty": 0.3,             // desincentiva repetir palabras
-  "random_seed": <aleatorio>            // dos agentes ante el mismo contexto no comparten la semilla
+  "max_tokens": 800                     // modelo de RAZONAMIENTO: incluye los tokens de "thinking". Con ~90 tokens
+                                        // podría agotarlos pensando y devolver texto vacío. La longitud del mensaje
+                                        // la fijan el prompt (max_chars) y el recorte de clean_output.
+  // Opcional con AGENTS_LLM_SAMPLING_EXTRAS=true (sin verificar para este modelo en Mistral):
+  // "top_p", "presence_penalty", "frequency_penalty", "random_seed"
 }
 ```
 
@@ -278,7 +278,7 @@ reintento con el motivo; si el segundo intento también se rechaza, el agente ca
 | Variable | Defecto | |
 |---|---|---|
 | `MISTRAL_API_KEY` | — | Obligatoria con `AGENTS_LLM=mistral` |
-| `AGENTS_MODEL` | `deepseek-v4.1-flash` | Id exacto del modelo en Mistral (`uv run swarm-agents models` lista los disponibles) |
+| `AGENTS_MODEL` | `deepseek-v4-1-flash-1017` | Id exacto del modelo en Mistral (`uv run swarm-agents models` lista los disponibles) |
 | `AGENTS_LLM` | `mistral` | `fake` = respuestas simuladas, sin API (para probar el flujo) |
 | `AGENTS_GLOBAL_RPM` | 6 | Respuestas por minuto entre todos los agentes |
 | `AGENTS_MAX_RESPONDERS_PER_EVENT` | 2 | |

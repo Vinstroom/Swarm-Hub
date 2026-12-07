@@ -330,28 +330,37 @@ def test_cliente_mistral_parsea_reintenta_y_falla_bien():
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/models"):
-            return httpx.Response(200, json={"data": [{"id": "deepseek-v4.1-flash"}, {"id": "mistral-small-latest"}]})
+            return httpx.Response(200, json={"data": [{"id": "deepseek-v4-1-flash-1017"}, {"id": "mistral-small-latest"}]})
         body = json.loads(request.content)
         assert request.headers["authorization"] == "Bearer k"
-        assert body["model"] == "deepseek-v4.1-flash" and body["messages"][0]["role"] == "system"
+        assert body["model"] == "deepseek-v4-1-flash-1017" and body["messages"][0]["role"] == "system"
         assert "random_seed" in body and "presence_penalty" in body
         calls["n"] += 1
         if calls["n"] == 1:
             return httpx.Response(429, headers={"retry-after": "0"})
         if calls["n"] == 2:
             content = [{"type": "thinking", "thinking": [{"type": "text", "text": "razonando…"}]}, {"type": "text", "text": "hola chat"}]
-            return httpx.Response(200, json={"model": "deepseek-v4.1-flash", "choices": [{"message": {"content": content}}], "usage": {"prompt_tokens": 50, "completion_tokens": 3}})
+            return httpx.Response(200, json={"model": "deepseek-v4-1-flash-1017", "choices": [{"message": {"content": content}}], "usage": {"prompt_tokens": 50, "completion_tokens": 3}})
         return httpx.Response(401, json={"message": "Unauthorized"})
 
     async def go():
         c = MistralClient("https://api.mistral.ai/v1", "k", transport=httpx.MockTransport(handler))
         msgs = [{"role": "system", "content": "s"}, {"role": "user", "content": "u"}]
-        r = await c.complete("deepseek-v4.1-flash", msgs, temperature=0.9, presence_penalty=0.4, random_seed=1)
+        r = await c.complete("deepseek-v4-1-flash-1017", msgs, temperature=0.9, presence_penalty=0.4, random_seed=1)
         assert r.text == "hola chat" and r.prompt_tokens == 50
         with pytest.raises(LlmError) as e:
-            await c.complete("deepseek-v4.1-flash", msgs, random_seed=2, presence_penalty=0.1)
+            await c.complete("deepseek-v4-1-flash-1017", msgs, random_seed=2, presence_penalty=0.1)
         assert e.value.status == 401
-        assert "deepseek-v4.1-flash" in await c.list_models()
+        assert "deepseek-v4-1-flash-1017" in await c.list_models()
         await c.aclose()
 
     asyncio.run(go())
+
+
+def test_parametros_hacia_mistral_con_presupuesto_de_razonamiento():
+    eng, *_ = make_engine([persona(max_chars=100, temperature=0.8)])
+    params = eng.sampling_params(eng.personas["lucia"])
+    assert params == {"temperature": 0.8, "max_tokens": 800}, "por defecto solo lo verificado: temperature + max_tokens"
+    eng2, *_ = make_engine([persona()], llm_sampling_extras=True)
+    assert {"top_p", "presence_penalty", "frequency_penalty", "random_seed"} <= set(eng2.sampling_params(eng2.personas["lucia"]))
+    assert Settings().model == "deepseek-v4-1-flash-1017"

@@ -27,7 +27,7 @@ set AGENTS_LLM=fake && uv run swarm-agents
 Si Swarm Listen está corriendo (`http://127.0.0.1:8791`), los agentes reaccionan a lo que se dice en los streams
 registrados. Sin Listen, puedes escribir en el chat del visor o usar `POST /api/v1/events`.
 
-Al arrancar con `AGENTS_LLM=mistral`, el servicio comprueba `AGENTS_MODEL` (por defecto `deepseek-v4.1-flash`)
+Al arrancar con `AGENTS_LLM=mistral`, el servicio comprueba `AGENTS_MODEL` (por defecto `deepseek-v4-1-flash-1017`)
 contra `GET /v1/models`. Si no existe en tu cuenta, falla y lista los candidatos.
 
 ## Personas

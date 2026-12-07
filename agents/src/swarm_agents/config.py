@@ -21,10 +21,16 @@ class Settings:
 
     # LLM
     llm: str = "mistral"  # mistral | fake
-    model: str = "deepseek-v4.1-flash"
+    model: str = "deepseek-v4-1-flash-1017"  # id real de DeepSeek V4.1 Flash en Mistral (el que usa islandsc)
     mistral_api_key: str | None = None
     mistral_base_url: str = "https://api.mistral.ai/v1"
-    llm_timeout_s: float = 20.0
+    llm_timeout_s: float = 45.0
+    # Es un modelo de razonamiento: max_tokens incluye los tokens de "thinking". Con un presupuesto ajustado a la
+    # longitud del mensaje, el modelo puede agotarlo pensando y devolver texto vacío. La longitud real la controlan
+    # el prompt (max_chars) y clean_output.
+    llm_min_max_tokens: int = 800
+    # top_p / presence_penalty / frequency_penalty / random_seed: sin verificar para este modelo en Mistral.
+    llm_sampling_extras: bool = False
     max_concurrent_llm: int = 4
     validate_model: bool = True
 
