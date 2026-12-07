@@ -65,7 +65,8 @@ Las 6 incluidas:
 | `POST /api/v1/events` | Evento manual `{text, kind: event\|transcript, source, author, stream_id}` |
 | `GET /api/v1/outputs` · `GET /api/v1/decisions` | Salidas emitidas y registro de decisiones (con `p`, `roll` y motivo) |
 | `GET /api/v1/state` · `PATCH /api/v1/settings` | Estado (cooldowns, cupo global) y ajustes en caliente (`global_rpm`, `max_responders_per_event`) |
-| `WS /ws?types=agent.output,agent.decision,agents.state` | Cola de salida en vivo |
+| `WS /ws?types=agent.output,agent.decision,agents.state,context.event` | Cola de salida en vivo (y el contexto que reciben los agentes) |
+| `GET /api/v1/context` | Líneas de contexto por stream, tal como entran en el prompt |
 
 **Colas de salida:**
 
