@@ -106,7 +106,7 @@ def decide(agent, ev, slots):
     if mentions(ev.text, agent.name, agent.aliases):
         p = max(p, agent.mention_rate)                        # p. ej. 0.9: si le nombran, casi seguro contesta
     p *= headroom(limiter)        # 1.0 por debajo del 50 % del cupo global; baja lineal hasta 0 en el límite
-    if now - last_bot_at[ev.stream] < PILE_ON_WINDOW:         # otro bot habló hace < 8 s
+    if not mentioned and now - last_bot_at[ev.stream] < PILE_ON_WINDOW:   # otro bot habló hace < 8 s
         p *= PILE_ON_FACTOR                                   # 0.5
 
     roll = rng.random()

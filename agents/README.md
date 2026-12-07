@@ -92,6 +92,6 @@ Cualquier campo de `Settings` (`src/swarm_agents/config.py`) se puede fijar con 
 ## Tests
 
 ```bash
-uv run pytest -q     # 25 tests: probabilidad, cooldowns, límite global, reservas concurrentes, anti-duplicación,
+uv run pytest -q     # 27 tests: probabilidad, cooldowns, límite global, reservas concurrentes, anti-duplicación,
                      # prompt, cliente Mistral (HTTP simulado) e integración con un Listen simulado
 ```

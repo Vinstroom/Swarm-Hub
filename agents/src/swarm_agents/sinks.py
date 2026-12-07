@@ -58,5 +58,8 @@ class OutputHub:
     async def decision(self, entry: dict) -> None:
         self._fanout("agent.decision", json.dumps(entry, ensure_ascii=False))
 
+    def context(self, entry: dict) -> None:
+        self._fanout("context.event", json.dumps(entry, ensure_ascii=False))
+
     def state(self, snapshot: dict) -> None:
         self._fanout("agents.state", json.dumps({"v": 1, "type": "agents.state", **snapshot}, ensure_ascii=False))

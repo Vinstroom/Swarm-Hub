@@ -62,12 +62,14 @@ class Engine:
         wall: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
         rng: random.Random | None = None,
         feedback: Callable[[dict], Awaitable[None]] | None = None,
+        emit_context: Callable[[dict], None] | None = None,
     ) -> None:
         self.s = settings
         self.llm = llm
         self._emit_output = emit_output
         self._emit_decision = emit_decision
         self._feedback = feedback
+        self._emit_context = emit_context
         self.clock = clock
         self.wall = wall
         self.rng = rng or random.Random()
@@ -134,6 +136,11 @@ class Engine:
         self.events_seen += 1
         if not self.context_for(ev.stream_id).add(ev):
             return []  # repetido (p. ej. tras reconectar con since)
+        if self._emit_context:
+            self._emit_context({
+                "v": 1, "type": "context.event", "stream_id": ev.stream_id, "seq": ev.seq, "kind": ev.kind,
+                "source": ev.source, "author": ev.author, "text": ev.text, "wall": iso(ev.wall),
+            })
         if not self.is_trigger(ev):
             return []
         self.triggers_seen += 1
@@ -169,8 +176,9 @@ class Engine:
         if mentioned:
             prob = max(prob, p.mention_rate / 100)
         prob *= self.limiter.headroom_factor()
-        # Otro bot habló hace poco o tiene un mensaje pendiente de entrega (last_bot_at puede estar en el futuro)
-        if self.s.pile_on_window_s > 0 and now - self.last_bot_at.get(ev.stream_id, -1e9) < self.s.pile_on_window_s:
+        # Otro bot habló hace poco o tiene un mensaje pendiente de entrega (last_bot_at puede estar en el futuro).
+        # Una mención directa no se atenúa: si te nombran, contestar no es amontonarse.
+        if not mentioned and self.s.pile_on_window_s > 0 and now - self.last_bot_at.get(ev.stream_id, -1e9) < self.s.pile_on_window_s:
             prob *= self.s.pile_on_factor
         roll = self.rng.random()
         if roll >= prob:

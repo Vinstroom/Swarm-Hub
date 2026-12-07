@@ -25,6 +25,7 @@
   .msg .who { font-weight: 600; margin-right: 6px; } .msg .who.bot::before { content: "🤖 "; }
   .msg .meta { color: var(--dim); font-size: 11px; margin-top: 2px; }
   .msg.you .who { color: var(--blue); }
+  .msg.voice .who { color: var(--muted); } .msg.human .who { color: var(--blue); }
   .typing { color: var(--muted); font-style: italic; font-size: 12px; padding: 4px 0; }
   form { display: flex; gap: 6px; padding: 10px 12px; border-top: 1px solid var(--line); }
   input, select, button { background: #0e0e12; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; font: inherit; }
@@ -115,6 +116,12 @@ function onOutput(o) {
   }, wait);
 }
 
+function onContext(c) {
+  if (c.source === "bot") return; // el mensaje del bot ya se muestra al cumplirse su delay
+  const who = c.kind === "transcript" ? "🎙️ voz" : (c.author ? "@" + c.author : c.source);
+  addChat(`<span class="who">${esc(who)}</span><span class="muted">${esc(c.text)}</span><div class="meta">${hhmmss(c.wall)} · ${esc(c.stream_id)}</div>`, c.kind === "transcript" ? "voice" : "human");
+}
+
 function onDecision(d) {
   if ($("hideSilent").checked && ["silent_roll", "cooldown", "busy", "respond"].includes(d.reason)) return;
   const div = document.createElement("div");
@@ -171,7 +178,9 @@ $("say").addEventListener("submit", async (e) => {
 (async function history() {
   try {
     const outs = await (await fetch("/api/v1/outputs?limit=30")).json();
-    for (const o of outs.reverse()) addChat(`<span class="who bot">${esc(o.display_name)}</span>${esc(o.text)}<div class="meta">${hhmmss(o.deliver_at)} · historial</div>`);
+    for (const o of outs.reverse()) addChat(`<span class="who bot">${esc(o.display_name)}</span>${esc(o.text)}<div class="meta">${hhmmss(o.deliver_at)} · historial · ↳ «${esc(o.trigger.text.slice(0, 60))}»</div>`);
+    const decs = await (await fetch("/api/v1/decisions?limit=150")).json();
+    for (const d of decs.reverse()) onDecision(d);
   } catch {}
 })();
 
@@ -184,6 +193,7 @@ function connect() {
     if (m.type === "agent.output") onOutput(m);
     else if (m.type === "agent.decision") onDecision(m);
     else if (m.type === "agents.state") onState(m);
+    else if (m.type === "context.event") onContext(m);
   };
 }
 connect();

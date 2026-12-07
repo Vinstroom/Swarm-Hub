@@ -203,6 +203,16 @@ def test_amontonamiento_reduce_la_probabilidad():
     assert d.p == pytest.approx(0.25)
 
 
+def test_mencion_no_se_atenua_por_amontonamiento():
+    async def go():
+        eng, _, _, clock = make_engine([persona(participation_rate=20, mention_rate=90)], pile_on_window_s=8, pile_on_factor=0.5)
+        eng.last_bot_at["st_a"] = clock() + 5  # otro bot con mensaje pendiente de entrega
+        return eng.decide(eng.personas["lucia"], ev("lucía, ¿qué opinas de la fecha?"), slots=2)
+
+    d = asyncio.run(go())
+    assert d.mentioned and d.p == pytest.approx(0.9)
+
+
 def test_arranque_escalonado():
     eng, _, _, clock = make_engine([])
     eng.set_personas([persona(f"A{i}", cooldown_min_s=45, cooldown_max_s=90) for i in range(8)], stagger=True)

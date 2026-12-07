@@ -263,3 +263,15 @@ def test_seguridad_local(env):
     assert api.get("/api/v1/agents", headers={"origin": "https://evil.example"}).status_code == 403
     with pytest.raises(InvalidStatus):
         connect(f"ws://127.0.0.1:{env['aport']}/ws", additional_headers={"Origin": "https://evil.example"})
+
+
+def test_visor_recibe_el_contexto_que_ven_los_agentes(env):
+    api, listen = env["api"], env["listen"]
+    ws = WsCollector(f"ws://127.0.0.1:{env['aport']}/ws?types=context.event")
+    time.sleep(0.3)
+    listen.say("frase nueva del directo para el visor")
+    ctx = wait_until(lambda: ws.of("context.event"), 10, "evento de contexto en el WS")
+    ws.close()
+    assert ctx[0]["kind"] == "transcript" and ctx[0]["text"] == "frase nueva del directo para el visor"
+    lines = api.get("/api/v1/context", params={"stream_id": "st_x"}).json()["st_x"]
+    assert any("frase nueva del directo para el visor" in line for line in lines)

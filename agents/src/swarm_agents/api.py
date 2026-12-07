@@ -26,7 +26,7 @@ from .store import Store
 log = logging.getLogger("swarm_agents")
 STATIC = Path(__file__).parent / "static"
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
-WS_TYPES = {"agent.output", "agent.decision", "agents.state"}
+WS_TYPES = {"agent.output", "agent.decision", "agents.state", "context.event"}
 
 
 class LocalOnly:
@@ -121,6 +121,7 @@ def create_app(settings: Settings, llm: LlmClient | None = None) -> FastAPI:
         engine = Engine(
             settings, client, hub.output, hub.decision,
             feedback=consumer.feedback if (consumer and settings.feedback_to_listen) else None,
+            emit_context=hub.context,
         )
         engine_ref["e"] = engine
         engine.set_personas(store.personas())
@@ -241,6 +242,12 @@ def create_app(settings: Settings, llm: LlmClient | None = None) -> FastAPI:
         ev = ContextEvent(body.stream_id, body.kind, body.text, "stt" if body.kind == "transcript" else body.source, body.author if body.kind == "event" else None)
         decisions = await eng().on_event(ev)
         return {"triggered": eng().is_trigger(ev), "decisions": [{"reason": d.reason, "p": d.p, "roll": d.roll} for d in decisions]}
+
+    @app.get("/api/v1/context")
+    async def context(stream_id: str | None = None):
+        """Líneas recientes de contexto por stream (lo que ven los agentes en el prompt)."""
+        ctxs = eng().contexts
+        return {sid: c.lines() for sid, c in ctxs.items() if not stream_id or sid == stream_id}
 
     @app.get("/api/v1/outputs")
     async def outputs(limit: int = Query(default=100, le=1000), agent_id: str | None = None):
