@@ -1,21 +1,13 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link, useNavigate } from 'react-router';
 import { Copy, Pencil, Plus, Radio, Trash2 } from 'lucide-react';
 import { api, type Channel } from '../lib/api.ts';
 import { durationLabel, plural, timeLabel, whenLabel } from '../lib/format.ts';
-import { ChannelStatus, PLATFORM_LABEL, PlatformIcon } from '../components/channel.tsx';
+import { ChannelStatus, LANGUAGES, PLATFORM_LABEL, PlatformIcon } from '../components/channel.tsx';
 import { useDialogs } from '../components/dialogs.tsx';
 import { Button, Empty, ErrorBox, Field, Input, Menu, Modal, PageHeader, Select } from '../components/ui.tsx';
 
-const LANGUAGES = [
-  { value: '', label: 'Detectar automáticamente' },
-  { value: 'es', label: 'Español' },
-  { value: 'en', label: 'Inglés' },
-  { value: 'pt', label: 'Portugués' },
-  { value: 'fr', label: 'Francés' },
-  { value: 'it', label: 'Italiano' },
-  { value: 'de', label: 'Alemán' },
-];
 
 export function ChannelsPage() {
   const qc = useQueryClient();
@@ -69,13 +61,15 @@ export function ChannelsPage() {
       ) : (
         <ul className="divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface">
           {sorted.map((c) => (
-            <li key={c.id} className="flex items-center gap-4 px-5 py-4">
+            <li key={c.id} className="relative flex items-center gap-4 px-5 py-4 hover:bg-raised/50">
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-raised text-fg-muted">
                 <PlatformIcon platform={c.platform} className="h-5 w-5" />
               </div>
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <span className="truncate font-medium text-fg">{c.name}</span>
+                  <Link to={`/canales/${c.id}`} className="truncate font-medium text-fg after:absolute after:inset-0 hover:text-accent">
+                    {c.name}
+                  </Link>
                   <ChannelStatus channel={c} />
                 </div>
                 <div className="mt-0.5 flex min-w-0 items-center gap-2 text-sm text-fg-subtle">
@@ -99,34 +93,36 @@ export function ChannelsPage() {
                 )}
               </div>
               <div className="hidden w-24 shrink-0 text-right text-sm text-fg-subtle md:block">{plural(c.profile_ids.length, 'perfil', 'perfiles')}</div>
-              <Menu
-                items={[
-                  {
-                    label: 'Renombrar',
-                    icon: Pencil,
-                    onSelect: async () => {
-                      const name = await prompt({ title: 'Renombrar canal', label: 'Nombre', defaultValue: c.name, confirmLabel: 'Guardar' });
-                      if (name) run.mutate(() => api.patch(`/channels/${c.id}`, { name }));
+              <div className="relative z-10">
+                <Menu
+                  items={[
+                    {
+                      label: 'Renombrar',
+                      icon: Pencil,
+                      onSelect: async () => {
+                        const name = await prompt({ title: 'Renombrar canal', label: 'Nombre', defaultValue: c.name, confirmLabel: 'Guardar' });
+                        if (name) run.mutate(() => api.patch(`/channels/${c.id}`, { name }));
+                      },
                     },
-                  },
-                  { label: 'Copiar URL', icon: Copy, onSelect: () => void navigator.clipboard.writeText(c.url) },
-                  {
-                    label: 'Eliminar',
-                    icon: Trash2,
-                    danger: true,
-                    disabled: c.listen_state === 'listening',
-                    onSelect: async () => {
-                      const ok = await confirm({
-                        title: `Eliminar «${c.name}»`,
-                        message: 'Se borran sus transmisiones y transcripciones. Los mensajes de la IA se conservan en cada perfil.',
-                        confirmLabel: 'Eliminar canal',
-                        danger: true,
-                      });
-                      if (ok) run.mutate(() => api.del(`/channels/${c.id}`));
+                    { label: 'Copiar URL', icon: Copy, onSelect: () => void navigator.clipboard.writeText(c.url) },
+                    {
+                      label: 'Eliminar',
+                      icon: Trash2,
+                      danger: true,
+                      disabled: c.listen_state === 'listening',
+                      onSelect: async () => {
+                        const ok = await confirm({
+                          title: `Eliminar «${c.name}»`,
+                          message: 'Se borran sus transmisiones y transcripciones. Los mensajes de la IA se conservan en cada perfil.',
+                          confirmLabel: 'Eliminar canal',
+                          danger: true,
+                        });
+                        if (ok) run.mutate(() => api.del(`/channels/${c.id}`));
+                      },
                     },
-                  },
-                ]}
-              />
+                  ]}
+                />
+              </div>
             </li>
           ))}
         </ul>
@@ -139,6 +135,7 @@ export function ChannelsPage() {
 
 function AddChannelDialog({ onClose }: { onClose: () => void }) {
   const qc = useQueryClient();
+  const navigate = useNavigate();
   const [url, setUrl] = useState('');
   const [name, setName] = useState('');
   const [language, setLanguage] = useState('');
@@ -151,9 +148,10 @@ function AddChannelDialog({ onClose }: { onClose: () => void }) {
         ...(name.trim() ? { name: name.trim() } : {}),
         ...(language ? { language } : {}),
       }),
-    onSuccess: () => {
+    onSuccess: (c) => {
       void qc.invalidateQueries({ queryKey: ['channels'] });
       onClose();
+      navigate(`/canales/${c.id}`);
     },
   });
 

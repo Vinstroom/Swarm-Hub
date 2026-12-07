@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { MessageSquareText, Trash2 } from 'lucide-react';
+import { Link } from 'react-router';
+import { ArrowUpRight, MessageSquareText, Trash2 } from 'lucide-react';
 import { api, type BotLog, type Profile } from '../lib/api.ts';
 import { useDialogs } from './dialogs.tsx';
 import { whenLabel } from '../lib/format.ts';
@@ -113,7 +114,18 @@ export function ProfileLogsModal({ profile, onClose }: { profile: Profile; onClo
                         <time dateTime={l.created_at} title={new Date(l.created_at).toLocaleString()}>
                           {whenLabel(l.created_at)}
                         </time>
-                        {l.model && <span className="truncate font-mono">{l.model}</span>}
+                        <span className="flex min-w-0 items-center gap-3">
+                          {l.model && <span className="truncate font-mono">{l.model}</span>}
+                          {l.channel_id && l.broadcast_id && (
+                            <Link
+                              to={`/canales/${l.channel_id}/transmisiones/${l.broadcast_id}?t=${encodeURIComponent(l.created_at)}`}
+                              className="inline-flex shrink-0 items-center gap-0.5 text-accent hover:underline"
+                            >
+                              Ver en la transcripción
+                              <ArrowUpRight className="h-3.5 w-3.5" aria-hidden />
+                            </Link>
+                          )}
+                        </span>
                       </div>
                       {l.trigger_text && (
                         <p className="text-sm text-fg-muted">

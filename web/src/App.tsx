@@ -5,6 +5,8 @@ import { api, type Health, type SwarmStatus } from './lib/api.ts';
 import { useHubEvents } from './lib/events.ts';
 import { StatusDot, cx, type Tone } from './components/ui.tsx';
 import { ChannelsPage } from './pages/ChannelsPage.tsx';
+import { ChannelDetailPage } from './pages/ChannelDetailPage.tsx';
+import { BroadcastPage } from './pages/BroadcastPage.tsx';
 import { ProfilesPage } from './pages/ProfilesPage.tsx';
 import { BrowsersPage } from './pages/BrowsersPage.tsx';
 import { SettingsPage } from './pages/SettingsPage.tsx';
@@ -31,6 +33,8 @@ export function App() {
       <Route element={<Layout />}>
         <Route index element={<Navigate to="/canales" replace />} />
         <Route path="canales" element={<ChannelsPage />} />
+        <Route path="canales/:id/transmisiones/:bid" element={<BroadcastPage />} />
+        <Route path="canales/:id/*" element={<ChannelDetailPage />} />
         <Route path="perfiles" element={<ProfilesPage />} />
         <Route path="navegadores/*" element={<BrowsersPage />} />
         <Route path="ajustes" element={<SettingsPage />} />

@@ -2,6 +2,16 @@ import { Globe, Radio, Tv } from 'lucide-react';
 import type { Channel, Platform } from '../lib/api.ts';
 import { Status } from './ui.tsx';
 
+export const LANGUAGES = [
+  { value: '', label: 'Detectar automáticamente' },
+  { value: 'es', label: 'Español' },
+  { value: 'en', label: 'Inglés' },
+  { value: 'pt', label: 'Portugués' },
+  { value: 'fr', label: 'Francés' },
+  { value: 'it', label: 'Italiano' },
+  { value: 'de', label: 'Alemán' },
+];
+
 export const PLATFORM_LABEL: Record<Platform, string> = {
   twitch: 'Twitch',
   youtube: 'YouTube',

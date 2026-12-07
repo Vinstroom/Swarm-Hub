@@ -259,6 +259,40 @@ export interface Channel {
   updated_at: string;
 }
 
+export interface TranscriptItem {
+  kind: 'transcript';
+  id: string;
+  at: string;
+  text: string;
+  lang: string | null;
+  wall_start: string;
+  wall_end: string;
+  confidence: number | null;
+}
+
+export interface MessageItem {
+  kind: 'message';
+  id: string;
+  at: string;
+  profile_id: string;
+  profile_name: string | null;
+  text: string;
+  trigger_text: string | null;
+  status: 'emitted' | 'discarded';
+  reason: string | null;
+  detail: string | null;
+  model: string | null;
+  delay_ms: number | null;
+  created_at: string;
+}
+
+export type TimelineItem = TranscriptItem | MessageItem;
+
+export interface Timeline {
+  broadcast: Broadcast;
+  items: TimelineItem[];
+}
+
 export interface SwarmStatus {
   listen: { configured: boolean; ok: boolean; url: string | null };
   agents: { configured: boolean; ok: boolean; url: string | null };
