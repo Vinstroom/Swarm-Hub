@@ -7,7 +7,7 @@ import { dayLabel, durationLabel, plural, timeLabel } from '../lib/format.ts';
 import { ChannelStatus, LANGUAGES, PLATFORM_LABEL, PlatformIcon } from '../components/channel.tsx';
 import { useDialogs } from '../components/dialogs.tsx';
 import { ProfilePicker } from '../components/ProfilePicker.tsx';
-import { Button, Card, Checkbox, Empty, ErrorBox, Field, Input, Modal, Select, Status, cx } from '../components/ui.tsx';
+import { Button, Card, Checkbox, Empty, ErrorBox, ErrorState, Field, Input, LoadingPage, LoadingRows, Modal, Select, Status, cx, useTitle } from '../components/ui.tsx';
 
 const LISTEN_STATE: Record<string, string> = {
   live: 'Recibiendo audio',
@@ -32,6 +32,7 @@ export function ChannelDetailPage() {
   const { confirm } = useDialogs();
   const [starting, setStarting] = useState(false);
   const c = channelQ.data;
+  useTitle(c?.name);
 
   const stop = useMutation({
     mutationFn: () => api.post<Channel>(`/channels/${id}/stop`),
@@ -49,7 +50,13 @@ export function ChannelDetailPage() {
       </Empty>
     );
   }
-  if (!c) return <ErrorBox error={channelQ.error} />;
+  if (!c) {
+    return channelQ.isLoading ? (
+      <LoadingPage label="Cargando canal…" />
+    ) : (
+      <ErrorState error={channelQ.error} onRetry={() => void channelQ.refetch()} title="No se pudo cargar el canal" />
+    );
+  }
 
   const listening = c.listen_state === 'listening';
   const noAudio = listening && c.listen && c.listen.bytes === 0 && c.listen.error;
@@ -201,7 +208,8 @@ function BroadcastList({ channel, onStart }: { channel: Channel; onStart: () => 
     return out;
   }, [q.data]);
 
-  if (q.error) return <ErrorBox error={q.error} />;
+  if (q.isLoading) return <LoadingRows rows={3} label="Cargando transmisiones…" />;
+  if (q.error && !q.data) return <ErrorState error={q.error} onRetry={() => void q.refetch()} title="No se pudieron cargar las transmisiones" />;
   if (q.data?.length === 0) {
     return (
       <Empty

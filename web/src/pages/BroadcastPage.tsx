@@ -5,7 +5,7 @@ import { ArrowDown, ArrowLeft, ChevronLeft, ChevronRight, Copy, Download, Messag
 import { api, type Broadcast, type MessageItem, type Timeline, type TimelineItem } from '../lib/api.ts';
 import { dayLabel, durationLabel, plural, timeLabel } from '../lib/format.ts';
 import { useChannel } from './ChannelDetailPage.tsx';
-import { Button, Checkbox, Empty, ErrorBox, Input, Segmented, Status, cx } from '../components/ui.tsx';
+import { Button, Checkbox, Empty, ErrorState, Input, LoadingPage, Segmented, Status, cx, useTitle } from '../components/ui.tsx';
 
 type View = 'all' | 'transcript' | 'messages';
 
@@ -69,6 +69,7 @@ export function BroadcastPage() {
   });
 
   const b = tl.data?.broadcast;
+  useTitle(b ? `${channel.data?.name ?? 'Canal'} · ${dayLabel(b.started_at)} ${timeLabel(b.started_at)}` : null);
   const all = tl.data?.items ?? [];
   const counts = useMemo(
     () => ({
@@ -133,9 +134,11 @@ export function BroadcastPage() {
         {channel.data?.name ?? 'Canal'}
       </Link>
 
-      {tl.error ? (
-        <ErrorBox error={tl.error} />
-      ) : !b ? null : (
+      {tl.isLoading ? (
+        <LoadingPage label="Cargando transcripción…" />
+      ) : !b ? (
+        <ErrorState error={tl.error} onRetry={() => void tl.refetch()} title="No se pudo cargar la transmisión" />
+      ) : (
         <>
           <header className="mb-6 flex flex-wrap items-end justify-between gap-4">
             <div>

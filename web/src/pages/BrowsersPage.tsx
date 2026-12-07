@@ -1,13 +1,14 @@
 import { useQuery } from '@tanstack/react-query';
 import { NavLink, Route, Routes, useLocation, useNavigate } from 'react-router';
 import { api, type Session } from '../lib/api.ts';
-import { PageHeader, cx } from '../components/ui.tsx';
+import { PageHeader, cx, useTitle } from '../components/ui.tsx';
 import { LauncherPage, type LaunchPreset } from './LauncherPage.tsx';
 import { SessionsPage } from './SessionsPage.tsx';
 
 export function BrowsersPage() {
   const location = useLocation();
   const navigate = useNavigate();
+  useTitle('Navegadores');
   const preset = (location.state as { preset?: LaunchPreset } | null)?.preset ?? null;
   const open = useQuery({
     queryKey: ['sessions', false],

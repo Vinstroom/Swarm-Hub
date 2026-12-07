@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronRight, MonitorPlay, Square } from 'lucide-react';
 import { api, type Session } from '../lib/api.ts';
-import { Badge, Button, Checkbox, CopyButton, Empty, ErrorBox, Status, TagChip, timeAgo } from '../components/ui.tsx';
+import { Badge, Button, Checkbox, CopyButton, Empty, ErrorBox, ErrorState, LoadingRows, Status, TagChip, timeAgo, useTitle } from '../components/ui.tsx';
 
 const END_REASON: Record<string, string> = {
   stopped: 'Cerrado',
@@ -12,6 +12,7 @@ const END_REASON: Record<string, string> = {
 
 export function SessionsPage() {
   const qc = useQueryClient();
+  useTitle('Navegadores abiertos');
   const [showEnded, setShowEnded] = useState(false);
   const sessions = useQuery({
     queryKey: ['sessions', showEnded],
@@ -34,19 +35,57 @@ export function SessionsPage() {
       </div>
       <ErrorBox error={stop.error} />
 
-      {items.length === 0 && !sessions.isLoading ? (
+      {sessions.isLoading ? (
+        <LoadingRows rows={3} label="Cargando navegadores…" />
+      ) : sessions.error && !sessions.data ? (
+        <ErrorState error={sessions.error} onRetry={() => void sessions.refetch()} />
+      ) : items.length === 0 ? (
         <Empty icon={MonitorPlay} title="No hay navegadores abiertos">
           Abre un perfil desde Perfiles o lanza un lote.
         </Empty>
       ) : (
-        <div className="overflow-x-auto rounded-lg border border-line bg-surface">
+        <>
+        {/* Móvil: tarjetas */}
+        <ul className="divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface md:hidden" aria-label="Navegadores">
+          {items.map((s) => (
+            <li key={s.session_id} className={s.status === 'ended' ? 'px-4 py-3 opacity-60' : 'px-4 py-3'}>
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="font-medium text-fg">{s.profile_name}</div>
+                  <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-fg-subtle">
+                    {s.status === 'ended' ? (
+                      <Status tone="neutral">{END_REASON[s.end_reason ?? ''] ?? s.end_reason ?? 'Cerrado'}</Status>
+                    ) : (
+                      <Status tone="accent">{s.status === 'stopping' ? 'Cerrando…' : 'Abierto'}</Status>
+                    )}
+                    {timeAgo(s.started_at)}
+                  </div>
+                </div>
+                {s.status !== 'ended' && (
+                  <Button size="sm" icon={Square} onClick={() => stop.mutate(s.session_id)}>
+                    Cerrar
+                  </Button>
+                )}
+              </div>
+              <div className="mt-2 flex items-center gap-1">
+                <code className="min-w-0 flex-1 truncate font-mono text-xs text-fg-muted">{s.cdp.ws_url}</code>
+                <CopyButton text={s.cdp.ws_url} label="Copiar CDP" />
+              </div>
+            </li>
+          ))}
+        </ul>
+
+        {/* Escritorio: tabla */}
+        <div className="hidden overflow-x-auto rounded-lg border border-line bg-surface md:block">
           <table className="w-full text-sm">
             <thead className="border-b border-line text-left text-xs text-fg-subtle">
               <tr>
                 <th className="px-4 py-3 font-medium">Perfil</th>
                 <th className="px-3 py-3 font-medium">Estado</th>
                 <th className="px-3 py-3 font-medium">Conexión para automatizar (CDP)</th>
-                <th className="px-4 py-3" />
+                <th className="px-4 py-3">
+                  <span className="sr-only">Acciones</span>
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-line">
@@ -97,6 +136,7 @@ export function SessionsPage() {
             </tbody>
           </table>
         </div>
+        </>
       )}
 
       <details className="group rounded-lg border border-line bg-surface">

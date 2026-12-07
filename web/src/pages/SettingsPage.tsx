@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, getHubToken, setHubToken, type EngineHealth, type Settings, type SwarmStatus } from '../lib/api.ts';
-import { Button, Card, ErrorBox, Field, Input, PageHeader, Status } from '../components/ui.tsx';
+import { Button, Card, ErrorBox, Field, Input, PageHeader, Status, useTitle } from '../components/ui.tsx';
 
 export function SettingsPage() {
   const qc = useQueryClient();
+  useTitle('Ajustes');
   const settings = useQuery({ queryKey: ['settings'], queryFn: () => api.get<Settings>('/settings') });
   const swarm = useQuery({ queryKey: ['swarm-status'], queryFn: () => api.get<SwarmStatus>('/swarm/status'), refetchInterval: 10_000 });
   const [url, setUrl] = useState('');

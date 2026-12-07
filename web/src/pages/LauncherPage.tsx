@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { api, ApiError, type Batch, type Profile } from '../lib/api.ts';
 import { ChevronRight, Pause, Play, Rocket, Square, Trash2, X } from 'lucide-react';
-import { Badge, Button, Checkbox, Empty, ErrorBox, Field, Input, Segmented, Select, TagChip, cx, timeAgo, useDebounced } from '../components/ui.tsx';
+import { Badge, Button, Checkbox, Empty, ErrorBox, ErrorState, Field, Input, LoadingRows, Segmented, Select, TagChip, cx, timeAgo, useDebounced } from '../components/ui.tsx';
 
 export interface LaunchPreset {
   filter: unknown;
@@ -200,7 +200,9 @@ export function LauncherPage({ preset, clearPreset }: { preset: LaunchPreset | n
                   </div>
 
                   <div className="grid max-h-52 gap-1 overflow-y-auto pr-1">
-                    {visibleProfiles.length === 0 ? (
+                    {profilesQ.isLoading ? (
+                      <div className="py-4 text-center text-xs text-fg-subtle">Cargando perfiles…</div>
+                    ) : visibleProfiles.length === 0 ? (
                       <div className="py-4 text-center text-xs text-fg-subtle">
                         {allProfiles.length === 0 ? 'Todavía no hay perfiles creados.' : 'Ningún perfil coincide con la búsqueda.'}
                       </div>
@@ -308,6 +310,8 @@ export function LauncherPage({ preset, clearPreset }: { preset: LaunchPreset | n
 
       <section className="min-w-0">
         <h2 className="mb-4 text-base font-semibold text-fg">Lotes recientes</h2>
+        {batches.isLoading && <LoadingRows rows={2} label="Cargando lotes…" />}
+        {batches.error && !batches.data && <ErrorState error={batches.error} onRetry={() => void batches.refetch()} />}
         {batches.data?.length === 0 && (
           <Empty icon={Rocket} title="Sin lotes todavía">
             Elige perfiles y ábrelos de forma escalonada.

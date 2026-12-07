@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
-import { Check, Copy, Ellipsis, X, type LucideIcon } from 'lucide-react';
+import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { Check, Copy, Ellipsis, LoaderCircle, RotateCcw, TriangleAlert, X, type LucideIcon } from 'lucide-react';
 
 export function cx(...parts: (string | false | null | undefined)[]) {
   return parts.filter(Boolean).join(' ');
@@ -138,6 +138,7 @@ export function Segmented<T extends string>({
         <button
           key={o.value}
           type="button"
+          aria-pressed={value === o.value}
           onClick={() => onChange(o.value)}
           className={cx(
             'rounded px-2.5 py-1 text-xs font-medium transition-colors',
@@ -324,6 +325,8 @@ export function Empty({
   );
 }
 
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
 export function Modal({
   title,
   onClose,
@@ -337,26 +340,67 @@ export function Modal({
   footer?: ReactNode;
   wide?: boolean;
 }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  // Se guarda en el primer render, antes de que un campo con autoFocus se lleve el foco.
+  const previousFocus = useRef(typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null);
+
+  // Foco: entra al abrir, queda atrapado dentro (Tab / Mayús+Tab) y vuelve a donde estaba al cerrar.
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    const previous = previousFocus.current;
+    const box = ref.current!;
+    if (!box.contains(document.activeElement)) {
+      const auto = box.querySelector<HTMLElement>('[autofocus], [data-autofocus]');
+      const first = [...box.querySelectorAll<HTMLElement>(FOCUSABLE)].find((el) => el.getAttribute('aria-label') !== 'Cerrar');
+      (auto ?? first ?? box).focus();
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        closeRef.current();
+        return;
+      }
+      if (e.key !== 'Tab') return;
+      const items = [...box.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => el.offsetParent !== null);
+      if (!items.length) return;
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      previous?.focus?.();
+    };
+  }, []);
+
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/70 p-4 pt-[8vh]" onMouseDown={onClose}>
       <div
+        ref={ref}
         role="dialog"
         aria-modal="true"
-        aria-label={title}
+        aria-labelledby={titleId}
+        tabIndex={-1}
         onMouseDown={(e) => e.stopPropagation()}
-        className={cx('w-full rounded-xl border border-line bg-surface shadow-2xl shadow-black/50', wide ? 'max-w-3xl' : 'max-w-md')}
+        className={cx('w-full rounded-xl border border-line bg-surface shadow-2xl shadow-black/50 focus:outline-none', wide ? 'max-w-3xl' : 'max-w-md')}
       >
         <div className="flex items-center justify-between gap-4 px-5 pt-4 pb-2">
-          <h2 className="text-base font-semibold text-fg">{title}</h2>
+          <h2 id={titleId} className="text-base font-semibold text-fg">
+            {title}
+          </h2>
           <IconButton icon={X} label="Cerrar" onClick={onClose} className="-mr-2" />
         </div>
         <div className="px-5 pt-2 pb-5">{children}</div>
-        {footer && <div className="flex justify-end gap-2 border-t border-line px-5 py-3">{footer}</div>}
+        {footer && <div className="flex flex-wrap justify-end gap-2 border-t border-line px-5 py-3">{footer}</div>}
       </div>
     </div>
   );
@@ -370,41 +414,92 @@ export interface MenuItem {
   disabled?: boolean;
 }
 
-/** Menú de acciones secundarias ("⋯"). */
+/** Menú de acciones secundarias ("⋯"). Teclado: flechas, Inicio/Fin, Escape devuelve el foco al botón. */
 export function Menu({ items, label = 'Más acciones' }: { items: MenuItem[]; label?: string }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const menuId = useId();
+
+  const enabled = () => [...(ref.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not([disabled])') ?? [])];
+  const close = (refocus = true) => {
+    setOpen(false);
+    if (refocus) trigger.current?.focus();
+  };
+
   useEffect(() => {
     if (!open) return;
+    enabled()[0]?.focus();
     const onDown = (e: MouseEvent) => {
       if (!ref.current?.contains(e.target as Node)) setOpen(false);
     };
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
     window.addEventListener('mousedown', onDown);
-    window.addEventListener('keydown', onKey);
-    return () => {
-      window.removeEventListener('mousedown', onDown);
-      window.removeEventListener('keydown', onKey);
-    };
+    return () => window.removeEventListener('mousedown', onDown);
   }, [open]);
+
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (!open) return;
+    const list = enabled();
+    const i = list.indexOf(document.activeElement as HTMLButtonElement);
+    const go = (n: number) => {
+      e.preventDefault();
+      list[(n + list.length) % list.length]?.focus();
+    };
+    if (e.key === 'ArrowDown') go(i + 1);
+    else if (e.key === 'ArrowUp') go(i - 1);
+    else if (e.key === 'Home') go(0);
+    else if (e.key === 'End') go(list.length - 1);
+    else if (e.key === 'Escape') {
+      e.stopPropagation();
+      close();
+    } else if (e.key === 'Tab') close(false);
+  };
+
   return (
-    <div ref={ref} className="relative">
-      <IconButton icon={Ellipsis} label={label} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)} />
+    <div ref={ref} className="relative" onKeyDown={onKeyDown}>
+      <button
+        ref={trigger}
+        type="button"
+        aria-label={label}
+        title={label}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
+        onClick={() => setOpen((o) => !o)}
+        onKeyDown={(e) => {
+          if (!open && (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ')) {
+            e.preventDefault();
+            setOpen(true);
+          }
+        }}
+        className={cx(
+          'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-raised hover:text-fg',
+          focusRing,
+        )}
+      >
+        <Ellipsis className="h-4 w-4" aria-hidden />
+      </button>
       {open && (
-        <div role="menu" className="absolute right-0 z-30 mt-1 min-w-44 rounded-md border border-line bg-raised p-1 shadow-xl shadow-black/40">
+        <div
+          id={menuId}
+          role="menu"
+          aria-label={label}
+          className="absolute right-0 z-30 mt-1 min-w-44 rounded-md border border-line bg-raised p-1 shadow-xl shadow-black/40"
+        >
           {items.map((it) => (
             <button
               key={it.label}
               role="menuitem"
               type="button"
+              tabIndex={-1}
               disabled={it.disabled}
               onClick={() => {
-                setOpen(false);
+                close(false);
                 it.onSelect();
               }}
               className={cx(
-                'flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-sm whitespace-nowrap disabled:opacity-40',
-                it.danger ? 'text-danger hover:bg-danger-soft' : 'text-fg hover:bg-hover',
+                'flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-sm whitespace-nowrap focus:outline-none disabled:opacity-40',
+                it.danger ? 'text-danger hover:bg-danger-soft focus:bg-danger-soft' : 'text-fg hover:bg-hover focus:bg-hover',
               )}
             >
               {it.icon && <it.icon className="h-4 w-4 opacity-80" aria-hidden />}
@@ -415,6 +510,70 @@ export function Menu({ items, label = 'Más acciones' }: { items: MenuItem[]; la
       )}
     </div>
   );
+}
+
+// ---------------------------------------------------------------------------
+// Carga y error
+// ---------------------------------------------------------------------------
+
+export function Spinner({ className = 'h-4 w-4' }: { className?: string }) {
+  return <LoaderCircle className={cx('animate-spin text-fg-subtle', className)} aria-hidden />;
+}
+
+/** Marcador de carga: filas grises con la forma del contenido. */
+export function LoadingRows({ rows = 3, label = 'Cargando…' }: { rows?: number; label?: string }) {
+  return (
+    <div role="status" aria-live="polite" className="overflow-hidden rounded-lg border border-line bg-surface">
+      <span className="sr-only">{label}</span>
+      {Array.from({ length: rows }, (_, i) => (
+        <div key={i} className="flex items-center gap-4 border-b border-line px-5 py-4 last:border-b-0" aria-hidden>
+          <div className="h-10 w-10 shrink-0 animate-pulse rounded-md bg-raised" />
+          <div className="grid flex-1 gap-2">
+            <div className="h-3.5 w-1/3 animate-pulse rounded bg-raised" />
+            <div className="h-3 w-1/2 animate-pulse rounded bg-raised/70" />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function LoadingPage({ label = 'Cargando…' }: { label?: string }) {
+  return (
+    <div role="status" aria-live="polite" className="flex items-center justify-center gap-2 py-20 text-sm text-fg-muted">
+      <Spinner />
+      {label}
+    </div>
+  );
+}
+
+/** Error al cargar datos, con opción de reintentar. */
+export function ErrorState({ error, onRetry, title = 'No se pudo cargar' }: { error: unknown; onRetry?: () => void; title?: string }) {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  const offline = /fetch|network|Failed to fetch/i.test(message);
+  return (
+    <div role="alert" className="flex flex-col items-center rounded-lg border border-danger/30 bg-danger-soft/40 px-6 py-12 text-center">
+      <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-danger-soft text-danger">
+        <TriangleAlert className="h-5 w-5" aria-hidden />
+      </div>
+      <p className="text-base font-medium text-fg">{title}</p>
+      <p className="mt-1 max-w-md text-sm text-fg-muted">
+        {offline ? 'El servidor del Hub no responde. Comprueba que sigue en marcha.' : message || 'Error desconocido.'}
+      </p>
+      {onRetry && (
+        <Button className="mt-5" icon={RotateCcw} onClick={onRetry}>
+          Reintentar
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/** Título de la pestaña del navegador. */
+export function useTitle(title: string | null | undefined) {
+  useEffect(() => {
+    if (title) document.title = `${title} · Swarm Hub`;
+  }, [title]);
 }
 
 export function CopyButton({ text, label = 'Copiar' }: { text: string; label?: string }) {

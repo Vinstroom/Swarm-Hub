@@ -10,7 +10,7 @@ import { useDialogs } from '../components/dialogs.tsx';
 import { OS_OPTIONS, useProxies } from '../components/ProfileEditor.tsx';
 import { OS_LABEL, ProfileState } from '../components/profile.tsx';
 import { TagInput } from '../components/TagInput.tsx';
-import { Button, Card, Checkbox, Empty, ErrorBox, Field, Input, Menu, Select, Status, StatusDot, TagChip, Textarea, cx } from '../components/ui.tsx';
+import { Button, Card, Checkbox, Empty, ErrorBox, ErrorState, Field, Input, LoadingPage, LoadingRows, Menu, Select, Status, StatusDot, TagChip, Textarea, cx, useTitle } from '../components/ui.tsx';
 
 function useProfile(id: string) {
   return useQuery({
@@ -37,6 +37,7 @@ export function ProfileDetailPage() {
   const profileQ = useProfile(id);
   const [cloning, setCloning] = useState(false);
   const p = profileQ.data;
+  useTitle(p?.name);
 
   const run = useMutation({ mutationFn: (fn: () => Promise<unknown>) => fn(), onSettled: invalidate });
 
@@ -47,7 +48,13 @@ export function ProfileDetailPage() {
       </Empty>
     );
   }
-  if (!p) return <ErrorBox error={profileQ.error} />;
+  if (!p) {
+    return profileQ.isLoading ? (
+      <LoadingPage label="Cargando perfil…" />
+    ) : (
+      <ErrorState error={profileQ.error} onRetry={() => void profileQ.refetch()} title="No se pudo cargar el perfil" />
+    );
+  }
 
   const tab = (to: string, label: string, end = false) => (
     <NavLink
@@ -100,6 +107,7 @@ export function ProfileDetailPage() {
             </Button>
           )}
           <Menu
+            label={`Más acciones para ${p.name}`}
             items={[
               { label: 'Clonar', icon: CopyPlus, disabled: !p.donut_id, onSelect: () => setCloning(true) },
               {
@@ -221,7 +229,12 @@ function Activity({ profile }: { profile: Profile }) {
             >
               <PlatformIcon platform={c.platform} className="h-3.5 w-3.5 text-fg-muted" />
               {c.name}
-              {c.listen_state === 'listening' && <StatusDot tone="live" pulse />}
+              {c.listen_state === 'listening' && (
+                <>
+                  <StatusDot tone="live" pulse />
+                  <span className="sr-only">(escuchando ahora)</span>
+                </>
+              )}
             </Link>
           ))}
         </div>
@@ -269,9 +282,13 @@ function Activity({ profile }: { profile: Profile }) {
         </Button>
       </div>
 
-      <ErrorBox error={logsQ.error ?? clear.error} />
+      <ErrorBox error={clear.error} />
 
-      {logs.length === 0 && !logsQ.isLoading ? (
+      {logsQ.isLoading ? (
+        <LoadingRows rows={3} label="Cargando mensajes…" />
+      ) : logsQ.error && !logsQ.data ? (
+        <ErrorState error={logsQ.error} onRetry={() => void logsQ.refetch()} title="No se pudieron cargar los mensajes" />
+      ) : logs.length === 0 ? (
         profile.log_count || showDiscarded || channelId || period ? (
           <Empty icon={MessageSquareText} title="Nada en este periodo">
             Prueba con otro canal o amplía el periodo.

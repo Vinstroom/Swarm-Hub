@@ -6,13 +6,14 @@ import { api, type Channel } from '../lib/api.ts';
 import { durationLabel, plural, timeLabel, whenLabel } from '../lib/format.ts';
 import { ChannelStatus, LANGUAGES, PLATFORM_LABEL, PlatformIcon } from '../components/channel.tsx';
 import { useDialogs } from '../components/dialogs.tsx';
-import { Button, Empty, ErrorBox, Field, Input, Menu, Modal, PageHeader, Select } from '../components/ui.tsx';
+import { Button, Empty, ErrorBox, ErrorState, Field, Input, LoadingRows, Menu, Modal, PageHeader, Select, useTitle } from '../components/ui.tsx';
 
 
 export function ChannelsPage() {
   const qc = useQueryClient();
   const { confirm, prompt } = useDialogs();
   const [adding, setAdding] = useState(false);
+  useTitle('Canales');
   const channels = useQuery({ queryKey: ['channels'], queryFn: () => api.get<Channel[]>('/channels'), refetchInterval: 10_000 });
 
   const run = useMutation({
@@ -43,10 +44,14 @@ export function ChannelsPage() {
       />
 
       <div className="mb-4">
-        <ErrorBox error={channels.error ?? run.error} />
+        <ErrorBox error={run.error} />
       </div>
 
-      {list.length === 0 && !channels.isLoading ? (
+      {channels.isLoading ? (
+        <LoadingRows rows={3} label="Cargando canales…" />
+      ) : channels.error && !channels.data ? (
+        <ErrorState error={channels.error} onRetry={() => void channels.refetch()} title="No se pudieron cargar los canales" />
+      ) : list.length === 0 ? (
         <Empty
           icon={Radio}
           title="Aún no tienes canales"
@@ -95,6 +100,7 @@ export function ChannelsPage() {
               <div className="hidden w-24 shrink-0 text-right text-sm text-fg-subtle md:block">{plural(c.profile_ids.length, 'perfil', 'perfiles')}</div>
               <div className="relative z-10">
                 <Menu
+                  label={`Más acciones para ${c.name}`}
                   items={[
                     {
                       label: 'Renombrar',

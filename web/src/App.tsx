@@ -65,6 +65,12 @@ function Layout() {
 
   return (
     <div className="min-h-screen">
+      <a
+        href="#contenido"
+        className="sr-only z-50 rounded-md bg-accent px-3 py-2 text-sm font-medium text-accent-fg focus:not-sr-only focus:fixed focus:top-3 focus:left-3"
+      >
+        Saltar al contenido
+      </a>
       {/* Barra lateral (escritorio) */}
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-60 flex-col border-r border-line bg-surface md:flex">
         <div className="pt-5 pb-6 pl-4">
@@ -116,7 +122,7 @@ function Layout() {
             No se puede contactar con el servidor del Hub: {(health.error as Error).message}
           </div>
         )}
-        <main className="mx-auto max-w-6xl px-4 py-6 md:px-8 md:py-8">
+        <main id="contenido" tabIndex={-1} className="mx-auto max-w-6xl px-4 py-6 focus:outline-none md:px-8 md:py-8">
           <Outlet />
         </main>
       </div>
@@ -132,7 +138,7 @@ function ServicesStatus({ health }: { health: Health | undefined }) {
     {
       label: 'Donut',
       tone: !health ? 'neutral' : health.engine.ok ? 'ok' : 'danger',
-      detail: !health ? 'Conectando…' : health.engine.ok ? `${health.engine.profileCount} perfiles` : (DONUT_REASON[health.engine.reason] ?? health.engine.reason),
+      detail: !health ? 'Conectando…' : health.engine.ok ? 'Conectado' : (DONUT_REASON[health.engine.reason] ?? health.engine.reason),
       title: health && !health.engine.ok ? health.engine.message : health?.engine.url,
     },
     {
@@ -151,7 +157,7 @@ function ServicesStatus({ health }: { health: Health | undefined }) {
 
   return (
     <div className="grid gap-3">
-      <NavLink to="/ajustes" className="grid gap-2 rounded-md text-xs" title="Ver ajustes de conexión">
+      <NavLink to="/ajustes" className="grid gap-2 rounded-md text-xs" aria-label="Estado de los servicios (ver ajustes)">
         {rows.map((r) => (
           <div key={r.label} className="flex items-center gap-2" title={r.title}>
             <StatusDot tone={r.tone} />

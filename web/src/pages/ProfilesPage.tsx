@@ -7,12 +7,14 @@ import { CloneDialog } from '../components/CloneDialog.tsx';
 import { useDialogs } from '../components/dialogs.tsx';
 import { ProfileEditor, useProxies } from '../components/ProfileEditor.tsx';
 import { OS_LABEL, ProfileState } from '../components/profile.tsx';
-import { Button, Empty, ErrorBox, IconButton, Input, Menu, PageHeader, TagChip, cx, timeAgo, useDebounced } from '../components/ui.tsx';
+import { plural } from '../lib/format.ts';
+import { Button, Empty, ErrorBox, ErrorState, IconButton, Input, LoadingRows, Menu, PageHeader, TagChip, cx, timeAgo, useDebounced, useTitle } from '../components/ui.tsx';
 
 export function ProfilesPage() {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const { confirm, prompt } = useDialogs();
+  useTitle('Perfiles');
   const [query, setQuery] = useState('');
   const debouncedQuery = useDebounced(query, 250);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -86,6 +88,35 @@ export function ProfilesPage() {
         : api.post('/profiles/bulk', { ids, delete: true }).then(() => setSelected(new Set())),
     );
   };
+
+  const rowActions = (p: Profile) => (
+    <div className="flex items-center justify-end gap-1">
+      {p.session ? (
+        <Button size="sm" icon={Square} onClick={() => run.mutate(() => api.post(`/profiles/${p.id}/stop`))}>
+          Cerrar
+        </Button>
+      ) : (
+        <Button
+          size="sm"
+          icon={Play}
+          disabled={!p.donut_id}
+          title={!p.donut_id ? 'Todavía no está creado en Donut' : undefined}
+          onClick={() => run.mutate(() => api.post(`/profiles/${p.id}/launch`, {}))}
+        >
+          Abrir
+        </Button>
+      )}
+      <Menu
+        label={`Más acciones para ${p.name}`}
+        items={[
+          { label: 'Ver mensajes de la IA', icon: MessageSquareText, onSelect: () => navigate(`/perfiles/${p.id}`) },
+          { label: 'Editar personalidad', icon: Pencil, onSelect: () => navigate(`/perfiles/${p.id}/personalidad`) },
+          { label: 'Clonar', icon: CopyPlus, disabled: !p.donut_id, onSelect: () => setCloning(p) },
+          { label: 'Eliminar', icon: Trash2, danger: true, onSelect: () => void removeProfiles([p.id], `«${p.name}»`) },
+        ]}
+      />
+    </div>
+  );
 
   const launchSelection = () =>
     navigate('/navegadores', {
@@ -175,7 +206,7 @@ export function ProfilesPage() {
                 <span className="text-danger">{filterError}</span>
               ) : (
                 <span className="text-fg-subtle">
-                  {profilesQ.data ? `${profilesQ.data.total.toLocaleString('es')} perfiles` : 'Cargando…'}
+                  {profilesQ.data ? plural(profilesQ.data.total, 'perfil', 'perfiles') : profilesQ.error ? '' : 'Cargando…'}
                   <span className="hidden sm:inline">
                     {' '}
                     · Filtros: <code className="text-fg-muted">geo:es</code>, <code className="text-fg-muted">-baneado</code>, <code className="text-fg-muted">android OR ios</code>,{' '}
@@ -213,7 +244,11 @@ export function ProfilesPage() {
             </div>
           )}
 
-          {items.length === 0 && !profilesQ.isLoading ? (
+          {profilesQ.isLoading ? (
+            <LoadingRows rows={5} label="Cargando perfiles…" />
+          ) : profilesQ.error && !filterError && !profilesQ.data ? (
+            <ErrorState error={profilesQ.error} onRetry={() => void profilesQ.refetch()} title="No se pudieron cargar los perfiles" />
+          ) : items.length === 0 ? (
             query ? (
               <Empty icon={Search} title="Ningún perfil coincide">
                 Prueba con otra búsqueda o quita algún filtro.
@@ -232,7 +267,35 @@ export function ProfilesPage() {
               </Empty>
             )
           ) : (
-            <div className="overflow-x-auto rounded-lg border border-line bg-surface">
+            <>
+            {/* Móvil: tarjetas */}
+            <ul className="divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface md:hidden" aria-label="Perfiles">
+              {items.map((p) => (
+                <li key={p.id} className={cx('flex gap-3 px-4 py-3', selected.has(p.id) && 'bg-accent-soft/60')}>
+                  <input
+                    type="checkbox"
+                    aria-label={`Seleccionar ${p.name}`}
+                    className="mt-1 h-4 w-4 shrink-0 accent-accent"
+                    checked={selected.has(p.id)}
+                    onChange={() => toggle(p.id)}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <Link to={`/perfiles/${p.id}`} className="font-medium text-fg hover:text-accent">
+                      {p.name}
+                    </Link>
+                    <p className="truncate text-xs text-fg-subtle">{p.description || p.persona_config.split('\n')[0] || 'Sin personalidad definida'}</p>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+                      <ProfileState p={p} />
+                      {p.log_count ? <span className="text-xs text-fg-subtle">{plural(p.log_count, 'mensaje IA', 'mensajes IA')}</span> : null}
+                    </div>
+                  </div>
+                  <div className="shrink-0 self-center">{rowActions(p)}</div>
+                </li>
+              ))}
+            </ul>
+
+            {/* Escritorio: tabla */}
+            <div className="hidden overflow-x-auto rounded-lg border border-line bg-surface md:block">
               <table className="w-full text-sm">
                 <thead className="border-b border-line text-left text-xs text-fg-subtle">
                   <tr>
@@ -255,16 +318,17 @@ export function ProfilesPage() {
                       />
                     </th>
                     <th className="px-3 py-3 font-medium">Perfil</th>
-                    <th className="hidden px-3 py-3 font-medium md:table-cell">Tags</th>
+                    <th className="px-3 py-3 font-medium">Tags</th>
                     <th className="px-3 py-3 font-medium">Estado</th>
                     <th className="hidden px-3 py-3 font-medium xl:table-cell">Navegador</th>
-                    <th className="hidden px-3 py-3 text-right font-medium whitespace-nowrap sm:table-cell">Mensajes IA</th>
-                    <th className="py-3 pr-4" />
+                    <th className="px-3 py-3 text-right font-medium whitespace-nowrap">Mensajes IA</th>
+                    <th className="py-3 pr-4">
+                      <span className="sr-only">Acciones</span>
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line">
                   {items.map((p) => {
-                    const open = !!p.session;
                     return (
                       <tr key={p.id} className={cx('hover:bg-raised/40', selected.has(p.id) && 'bg-accent-soft/60')}>
                         <td className="py-3 pl-4">
@@ -284,7 +348,7 @@ export function ProfilesPage() {
                             {p.description || p.persona_config.split('\n')[0] || 'Sin personalidad definida'}
                           </div>
                         </td>
-                        <td className="hidden px-3 py-3 md:table-cell">
+                        <td className="px-3 py-3">
                           <div className="flex max-w-xs flex-wrap gap-1">
                             {p.tags.map((t) => (
                               <TagChip key={t} name={t} color={tagColor.get(t.toLowerCase())} onClick={(e) => appendToQuery(e.altKey ? `-${t}` : t)} />
@@ -301,7 +365,7 @@ export function ProfilesPage() {
                             {p.engine.proxy_id ? (proxyName.get(p.engine.proxy_id) ?? p.engine.proxy_id) : 'Sin proxy'}
                           </div>
                         </td>
-                        <td className="hidden px-3 py-3 text-right sm:table-cell">
+                        <td className="px-3 py-3 text-right">
                           {p.log_count ? (
                             <Link to={`/perfiles/${p.id}`} className="text-sm text-fg-muted hover:text-accent">
                               {p.log_count.toLocaleString('es')}
@@ -310,39 +374,14 @@ export function ProfilesPage() {
                             <span className="text-fg-subtle">—</span>
                           )}
                         </td>
-                        <td className="py-3 pr-4">
-                          <div className="flex items-center justify-end gap-1">
-                            {open ? (
-                              <Button size="sm" icon={Square} onClick={() => run.mutate(() => api.post(`/profiles/${p.id}/stop`))}>
-                                Cerrar
-                              </Button>
-                            ) : (
-                              <Button
-                                size="sm"
-                                icon={Play}
-                                disabled={!p.donut_id}
-                                title={!p.donut_id ? 'Todavía no está creado en Donut' : undefined}
-                                onClick={() => run.mutate(() => api.post(`/profiles/${p.id}/launch`, {}))}
-                              >
-                                Abrir
-                              </Button>
-                            )}
-                            <Menu
-                              items={[
-                                { label: 'Ver mensajes de la IA', icon: MessageSquareText, onSelect: () => navigate(`/perfiles/${p.id}`) },
-                                { label: 'Editar personalidad', icon: Pencil, onSelect: () => navigate(`/perfiles/${p.id}/personalidad`) },
-                                { label: 'Clonar', icon: CopyPlus, disabled: !p.donut_id, onSelect: () => setCloning(p) },
-                                { label: 'Eliminar', icon: Trash2, danger: true, onSelect: () => void removeProfiles([p.id], `«${p.name}»`) },
-                              ]}
-                            />
-                          </div>
-                        </td>
+                        <td className="py-3 pr-4">{rowActions(p)}                        </td>
                       </tr>
                     );
                   })}
                 </tbody>
               </table>
             </div>
+            </>
           )}
         </section>
       </div>
