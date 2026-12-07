@@ -6,6 +6,7 @@ export type HubEvent =
   | { type: 'session.started'; sessionId: string; profileId: string }
   | { type: 'session.ended'; sessionId: string; profileId: string; reason: string }
   | { type: 'batch.updated'; batchId: string }
+  | { type: 'profile.log'; profileId: string }
   | { type: 'engine.health'; ok: boolean; reason?: string };
 
 export class EventBus {

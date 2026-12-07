@@ -18,6 +18,7 @@ import { ProfileService } from './services/profiles.ts';
 import { Reconciler } from './services/reconciler.ts';
 import { SessionService } from './services/sessions.ts';
 import { Settings } from './services/settings.ts';
+import { SwarmBridge } from './services/swarm_bridge.ts';
 import { TagService } from './services/tags.ts';
 
 export interface Hub {
@@ -30,6 +31,7 @@ export interface Hub {
   tags: TagService;
   profiles: ProfileService;
   sessions: SessionService;
+  swarm: SwarmBridge;
   launcher: Launcher;
   reconciler: Reconciler;
 }
@@ -44,9 +46,10 @@ export function createHub(cfg: HubConfig, opts: { engine?: BrowserEngine; db?: D
   const profiles = new ProfileService(db, engine, tags, events);
   const sessions = new SessionService(db, engine, events);
   profiles.stopSession = (id) => sessions.stopProfile(id);
-  const launcher = new Launcher({ db, engine, profiles, sessions, settings, monitor, events });
+  const swarm = new SwarmBridge(db, events, { listenUrl: cfg.listenUrl, agentsUrl: cfg.agentsUrl });
+  const launcher = new Launcher({ db, engine, profiles, sessions, settings, monitor, events, swarm });
   const reconciler = new Reconciler(engine, profiles, sessions, events);
-  return { cfg, db, engine, events, monitor, settings, tags, profiles, sessions, launcher, reconciler };
+  return { cfg, db, engine, events, monitor, settings, tags, profiles, sessions, swarm, launcher, reconciler };
 }
 
 export async function buildServer(hub: Hub): Promise<FastifyInstance> {
@@ -126,9 +129,11 @@ export function startBackground(hub: Hub) {
   hub.monitor.start();
   hub.launcher.recover();
   hub.reconciler.start({ reconcileMs: hub.cfg.reconcileIntervalMs, watchMs: hub.cfg.watchIntervalMs });
+  hub.swarm.start();
 }
 
 export function stopBackground(hub: Hub) {
+  hub.swarm.stop();
   hub.reconciler.stop();
   hub.launcher.shutdown();
   hub.monitor.stop();

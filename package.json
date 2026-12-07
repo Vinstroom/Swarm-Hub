@@ -11,10 +11,14 @@
     "dev": "pnpm --parallel --filter ./server --filter ./web dev",
     "dev:server": "pnpm --filter ./server dev",
     "dev:web": "pnpm --filter ./web dev",
+    "dev:worker": "pnpm --filter ./worker dev",
     "mock:donut": "pnpm --filter ./server mock:donut",
     "build": "pnpm --filter ./web build",
     "start": "pnpm --filter ./server start",
-    "test": "pnpm --filter ./server test",
+    "start:worker": "pnpm --filter ./worker start",
+    "test": "pnpm --filter ./server test && pnpm --filter ./worker test",
+    "test:server": "pnpm --filter ./server test",
+    "test:worker": "pnpm --filter ./worker test",
     "typecheck": "pnpm -r typecheck"
   }
 }

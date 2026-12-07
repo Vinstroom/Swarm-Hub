@@ -200,6 +200,24 @@ def create_app(settings: Settings, llm: LlmClient | None = None) -> FastAPI:
             raise HTTPException(404, "agente no encontrado")
         return p.model_dump()
 
+    @app.put("/api/v1/agents/sync")
+    async def sync_agents(body: dict):
+        items = body.get("personas")
+        if not isinstance(items, list):
+            raise HTTPException(422, "se esperaba una lista en personas")
+        try:
+            personas = [Persona(**item) for item in items]
+        except ValidationError as exc:
+            raise HTTPException(422, exc.errors(include_url=False, include_context=False)) from exc
+        if body.get("replace", True):
+            state["store"].replace_personas(personas)
+            eng().set_personas(personas)
+        else:
+            for p in personas:
+                state["store"].save_persona(p)
+                eng().upsert_persona(p)
+        return [p.model_dump() for p in personas]
+
     @app.post("/api/v1/agents", status_code=201)
     async def create_agent(body: dict):
         try:

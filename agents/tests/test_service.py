@@ -275,3 +275,29 @@ def test_visor_recibe_el_contexto_que_ven_los_agentes(env):
     assert ctx[0]["kind"] == "transcript" and ctx[0]["text"] == "frase nueva del directo para el visor"
     lines = api.get("/api/v1/context", params={"stream_id": "st_x"}).json()["st_x"]
     assert any("frase nueva del directo para el visor" in line for line in lines)
+
+
+def test_sync_raw_persona_sin_prefijo_forzado(env):
+    api = env["api"]
+    r = api.put(
+        "/api/v1/agents/sync",
+        json={
+            "replace": True,
+            "personas": [
+                {
+                    "id": "oyente-rock",
+                    "display_name": "Oyente Rock",
+                    "system_prompt": "Eres fan del rock nacional.",
+                    "raw_persona": True,
+                    "streams": ["st_radio"],
+                }
+            ],
+        },
+    )
+    assert r.status_code == 200
+    items = r.json()
+    assert len(items) == 1
+    assert items[0]["display_name"] == "Oyente Rock"
+    assert items[0]["raw_persona"] is True
+    listed = api.get("/api/v1/agents").json()
+    assert [a["id"] for a in listed] == ["oyente-rock"]

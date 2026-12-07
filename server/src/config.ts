@@ -15,6 +15,8 @@ export interface HubConfig {
   webDist: string;
   donutUrlEnv: string | null;
   donutTokenEnv: string | null;
+  listenUrl: string | null;
+  agentsUrl: string | null;
   /** Orígenes extra permitidos (p. ej. el dev server de Vite). */
   allowedOrigins: string[];
   reconcileIntervalMs: number;
@@ -32,6 +34,8 @@ export function loadConfig(overrides: Partial<HubConfig> = {}): HubConfig {
     webDist: path.join(ROOT_DIR, 'web', 'dist'),
     donutUrlEnv: process.env.DONUT_URL || null,
     donutTokenEnv: process.env.DONUT_TOKEN || null,
+    listenUrl: process.env.HUB_LISTEN_URL === '' ? null : (process.env.HUB_LISTEN_URL ?? 'http://127.0.0.1:8791'),
+    agentsUrl: process.env.HUB_AGENTS_URL === '' ? null : (process.env.HUB_AGENTS_URL ?? 'http://127.0.0.1:8792'),
     allowedOrigins: ['http://localhost:5173', 'http://127.0.0.1:5173'],
     reconcileIntervalMs: 30_000,
     watchIntervalMs: 3_000,

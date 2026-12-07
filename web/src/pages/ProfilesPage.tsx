@@ -3,6 +3,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { api, ApiError, type Profile, type SavedFilter, type Tag } from '../lib/api.ts';
 import { CloneDialog } from '../components/CloneDialog.tsx';
 import { ProfileEditor, useProxies } from '../components/ProfileEditor.tsx';
+import { ProfileLogsModal } from '../components/ProfileLogsModal.tsx';
 import { Badge, Button, Empty, ErrorBox, Input, TagChip, cx, timeAgo, useDebounced } from '../components/ui.tsx';
 
 const SYNC_BADGE: Record<Profile['sync_state'], { tone: 'green' | 'amber' | 'red' | 'neutral'; label: string }> = {
@@ -21,6 +22,7 @@ export function ProfilesPage({ onLaunchSelection }: { onLaunchSelection: (filter
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [editing, setEditing] = useState<Profile | null | 'new'>(null);
   const [cloning, setCloning] = useState<Profile | null>(null);
+  const [logsFor, setLogsFor] = useState<Profile | null>(null);
   const [actionError, setActionError] = useState<unknown>(null);
 
   const profilesQ = useQuery({
@@ -271,6 +273,9 @@ export function ProfilesPage({ onLaunchSelection }: { onLaunchSelection: (filter
                               ▶ Abrir
                             </Button>
                           )}
+                          <Button size="sm" variant="ghost" onClick={() => setLogsFor(p)}>
+                            Logs{p.log_count ? ` (${p.log_count})` : ''}
+                          </Button>
                           <Button size="sm" variant="ghost" disabled={!p.donut_id} onClick={() => setCloning(p)}>
                             Clonar
                           </Button>
@@ -295,8 +300,15 @@ export function ProfilesPage({ onLaunchSelection }: { onLaunchSelection: (filter
         )}
       </section>
 
-      {editing && <ProfileEditor profile={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
+      {editing && (
+        <ProfileEditor
+          profile={editing === 'new' ? null : editing}
+          onClose={() => setEditing(null)}
+          onOpenLogs={(p) => setLogsFor(p)}
+        />
+      )}
       {cloning && <CloneDialog profile={cloning} onClose={() => setCloning(null)} />}
+      {logsFor && <ProfileLogsModal profile={logsFor} onClose={() => setLogsFor(null)} />}
     </div>
   );
 }

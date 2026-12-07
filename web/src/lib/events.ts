@@ -25,6 +25,7 @@ export function useHubEvents(qc: QueryClient) {
     es.addEventListener('session.started', () => mark('sessions', 'profiles', 'health'));
     es.addEventListener('session.ended', () => mark('sessions', 'profiles', 'health', 'batches', 'batch'));
     es.addEventListener('batch.updated', () => mark('batches', 'batch'));
+    es.addEventListener('profile.log', () => mark('profile-logs', 'profiles'));
     es.addEventListener('engine.health', () => mark('health', 'profiles'));
 
     return () => {

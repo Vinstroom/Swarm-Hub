@@ -205,7 +205,7 @@ class StreamWorker:
         processor = asyncio.create_task(self._processor())
 
         attempt = 0
-        resolvers = ["direct"] if is_direct(self.url) else ["streamlink", "yt-dlp"]
+        resolvers = ["direct"] if is_direct(self.url) else ["streamlink", "yt-dlp", "direct"]
         resolver_idx = 0
         while not self.stopping:
             resolver = resolvers[resolver_idx % len(resolvers)]

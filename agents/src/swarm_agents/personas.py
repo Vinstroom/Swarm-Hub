@@ -10,7 +10,7 @@ import unicodedata
 from pathlib import Path
 
 import yaml
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, model_validator
 
 BOT_PREFIX = "Bot - "
 
@@ -24,7 +24,8 @@ def slugify(text: str) -> str:
 class Persona(BaseModel):
     id: str = Field(default="", max_length=40)
     display_name: str = Field(min_length=1, max_length=60)
-    system_prompt: str = Field(min_length=40, max_length=8000)
+    system_prompt: str = Field(min_length=1, max_length=8000)
+    raw_persona: bool = False
     enabled: bool = True
     streams: list[str] = Field(default_factory=lambda: ["*"])
     aliases: list[str] = Field(default_factory=list)
@@ -46,31 +47,34 @@ class Persona(BaseModel):
     reaction_max_s: float = Field(default=15.0, gt=0)
     typing_cps: float = Field(default=6.0, gt=0, description="caracteres por segundo al teclear")
 
-    @field_validator("display_name")
-    @classmethod
-    def _bot_prefix(cls, v: str) -> str:
-        v = v.strip()
-        if v.lower().startswith("bot -"):
-            v = v[5:].strip()
-        elif v.lower().startswith("bot "):
-            v = v[4:].strip()
-        if not v:
-            raise ValueError("el nombre no puede estar vacío")
-        return BOT_PREFIX + v
-
     @model_validator(mode="after")
     def _check(self) -> "Persona":
+        v = self.display_name.strip()
+        if not self.raw_persona:
+            if v.lower().startswith("bot -"):
+                v = v[5:].strip()
+            elif v.lower().startswith("bot "):
+                v = v[4:].strip()
+            if not v:
+                raise ValueError("el nombre no puede estar vacío")
+            self.display_name = BOT_PREFIX + v
+            if len(self.system_prompt.strip()) < 40:
+                raise ValueError("system_prompt debe tener al menos 40 caracteres")
+        else:
+            if not v:
+                raise ValueError("el nombre no puede estar vacío")
+            self.display_name = v
         if self.cooldown_max_s < self.cooldown_min_s:
             raise ValueError("cooldown_max_s debe ser ≥ cooldown_min_s")
         if self.reaction_max_s < self.reaction_min_s:
             raise ValueError("reaction_max_s debe ser ≥ reaction_min_s")
         if not self.id:
-            self.id = slugify(self.short_name)
+            self.id = slugify(self.short_name if not self.raw_persona else self.display_name)
         return self
 
     @property
     def short_name(self) -> str:
-        return self.display_name[len(BOT_PREFIX):]
+        return self.display_name[len(BOT_PREFIX):] if self.display_name.startswith(BOT_PREFIX) else self.display_name
 
     def listens_to(self, stream_id: str) -> bool:
         return "*" in self.streams or stream_id in self.streams
@@ -83,6 +87,7 @@ class Persona(BaseModel):
 class PersonaPatch(BaseModel):
     display_name: str | None = None
     system_prompt: str | None = None
+    raw_persona: bool | None = None
     enabled: bool | None = None
     streams: list[str] | None = None
     aliases: list[str] | None = None

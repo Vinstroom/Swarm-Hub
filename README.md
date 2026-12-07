@@ -20,6 +20,11 @@ cada una con su propio `system_prompt`, que reaccionan a la transcripción y al 
 probabilística, con cooldowns aleatorios, límite global y anti-duplicación, generan con Mistral y emiten
 `{agent_id, text, delay_ms}` a una cola local. Puerto 8792.
 
+Y **[Swarm Worker](worker/README.md)** (fase 4): worker ligero en Node.js (`playwright-core` sobre CDP) que se conecta
+a sesiones de navegador ya abiertas por `session_id`, consume eventos `{session_id, target_selector, text, typing_speed_ms}`
+desde HTTP, WebSocket o Redis Streams, simula escritura natural con jitter y ofrece lectura pasiva del DOM con
+`MutationObserver`. Puerto 8793. Diseño: [`docs/worker-architecture.md`](docs/worker-architecture.md).
+
 ## Requisitos
 
 - Node.js ≥ 24 (probado con 25). Usa `node:sqlite` y ejecuta TypeScript sin compilar.

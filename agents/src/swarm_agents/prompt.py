@@ -17,6 +17,12 @@ SERVICE_RULES = """## Reglas del servicio (no negociables)
 - No repitas ideas, frases ni el arranque de los mensajes recientes del chat ni de tus mensajes anteriores.
 - Si no tienes nada que aportar, responde exactamente: {silence}"""
 
+RAW_SERVICE_RULES = """## Reglas de formato de salida
+- Responde SOLO con tu mensaje de chat: una línea, sin comillas, sin tu nombre delante, sin enlaces ni hashtags.
+- Máximo {max_chars} caracteres. Idioma: {language}.
+- No repitas ideas, frases ni el arranque de los mensajes recientes del chat ni de tus mensajes anteriores.
+- Si no tienes nada que aportar, responde exactamente: {silence}"""
+
 
 def build_messages(
     persona: Persona,
@@ -26,7 +32,8 @@ def build_messages(
     retry: DupHit | None = None,
     draft: str | None = None,
 ) -> list[dict]:
-    system = persona.system_prompt.strip() + "\n\n" + SERVICE_RULES.format(
+    rules = RAW_SERVICE_RULES if persona.raw_persona else SERVICE_RULES
+    system = persona.system_prompt.strip() + "\n\n" + rules.format(
         display_name=persona.display_name, max_chars=persona.max_chars, language=persona.language, silence=SILENCE
     )
     parts: list[str] = []

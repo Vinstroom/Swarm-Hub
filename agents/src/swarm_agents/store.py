@@ -61,6 +61,15 @@ class Store:
         with self._lock:
             return self._db.execute("DELETE FROM personas WHERE id = ?", (agent_id,)).rowcount > 0
 
+    def replace_personas(self, personas: list[Persona]) -> None:
+        with self._lock:
+            self._db.execute("DELETE FROM personas")
+            for p in personas:
+                self._db.execute(
+                    "INSERT INTO personas(id, data) VALUES (?, ?)",
+                    (p.id, p.model_dump_json()),
+                )
+
     def add_output(self, payload: dict) -> None:
         with self._lock:
             self._db.execute(

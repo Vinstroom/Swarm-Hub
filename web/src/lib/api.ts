@@ -90,6 +90,7 @@ export interface Profile {
   sync_state: 'pending_create' | 'synced' | 'pending_update' | 'pending_delete' | 'error' | 'orphaned';
   sync_error: string | null;
   row_version: number;
+  log_count?: number;
   session: { id: string; status: string; cdp_port: number; batch_id: string | null } | null;
   last_launched_at: string | null;
   created_at: string;
@@ -157,6 +158,17 @@ export interface Batch {
   counts: Record<string, number>;
   total: number;
   wait_reason: string | null;
+  swarm?: {
+    stream_url: string;
+    stream_id: string | null;
+    mode: 'logs_only' | 'browser_and_logs';
+    status: 'active' | 'stopped' | 'error';
+    error: string | null;
+    listen_state?: string | null;
+    listen_bytes?: number;
+    listen_finals?: number;
+    listen_error?: string | null;
+  } | null;
   created_at: string;
   started_at: string | null;
   finished_at: string | null;
@@ -192,4 +204,22 @@ export interface Settings {
   donut_token_from_env: boolean;
   max_instances: number;
   hub_token_required: boolean;
+}
+
+export interface BotLog {
+  id: string;
+  profile_id: string;
+  batch_id: string | null;
+  stream_id: string | null;
+  stream_url: string | null;
+  text: string;
+  trigger_text: string | null;
+  delay_ms: number | null;
+  model: string | null;
+  created_at: string;
+}
+
+export interface SwarmStatus {
+  listen: { configured: boolean; ok: boolean; url: string | null };
+  agents: { configured: boolean; ok: boolean; url: string | null };
 }

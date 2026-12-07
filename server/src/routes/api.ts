@@ -25,7 +25,7 @@ const ListQuery = z.object({
 });
 
 export function registerRoutes(app: FastifyInstance, hub: Hub) {
-  const { profiles, tags, sessions, launcher, settings, reconciler, engine, monitor, events, db } = hub;
+  const { profiles, tags, sessions, launcher, settings, reconciler, engine, monitor, events, swarm, db } = hub;
   const tokenRequired = hub.cfg.hubToken !== null;
 
   const sessionDto = (s: SessionRow & { profile_name?: string; tags?: string[] }, req: FastifyRequest) => ({
@@ -152,6 +152,20 @@ export function registerRoutes(app: FastifyInstance, hub: Hub) {
     if (!s) throw new HubError(404, 'no_session', 'El perfil no está abierto');
     return sessionDto(sessions.get(s.id), req);
   });
+  app.get('/api/v1/profiles/:id/logs', async (req) => {
+    const { id } = IdParams.parse(req.params);
+    profiles.get(id);
+    const { limit } = z.object({ limit: z.coerce.number().int().min(1).max(500).optional() }).parse(req.query);
+    return swarm.listLogs(id, limit ?? 100);
+  });
+  app.delete('/api/v1/profiles/:id/logs', async (req, reply) => {
+    const { id } = IdParams.parse(req.params);
+    profiles.get(id);
+    swarm.clearLogs(id);
+    return reply.code(204).send();
+  });
+
+  app.get('/api/v1/swarm/status', async () => swarm.status());
 
   // ----- tags -----------------------------------------------------------------
   app.get('/api/v1/tags', async () => tags.list());
@@ -177,7 +191,7 @@ export function registerRoutes(app: FastifyInstance, hub: Hub) {
     return { count: ids.length, ids };
   });
   app.post('/api/v1/batches', async (req, reply) =>
-    reply.code(201).send(launcher.createBatch(BatchCreateInput.parse(req.body))),
+    reply.code(201).send(await launcher.createBatch(BatchCreateInput.parse(req.body))),
   );
   app.get('/api/v1/batches/:id', async (req) => launcher.get(IdParams.parse(req.params).id));
   app.delete('/api/v1/batches/:id', async (req, reply) => {

@@ -10,11 +10,18 @@ import { resolveFilter } from '../filter/filter.ts';
 import type { ProfileRow, ProfileService } from './profiles.ts';
 import type { SessionRow, SessionService } from './sessions.ts';
 import type { Settings } from './settings.ts';
+import type { SwarmBridge } from './swarm_bridge.ts';
 
 const TargetUrl = z
   .string()
   .trim()
   .refine((u) => /^https?:\/\/\S+$/i.test(u) || u === 'about:blank', 'URL http(s) o about:blank');
+
+const SwarmInput = z.strictObject({
+  enabled: z.boolean().default(false),
+  mode: z.enum(['logs_only', 'browser_and_logs']).default('logs_only'),
+  stream_url: TargetUrl.nullable().optional(),
+});
 
 export const BatchCreateInput = z.strictObject({
   name: z.string().trim().max(120).optional(),
@@ -32,6 +39,7 @@ export const BatchCreateInput = z.strictObject({
   max_attempts: z.int().min(1).max(5).default(2),
   on_existing: z.enum(['attach', 'skip', 'restart']).default('attach'),
   start: z.boolean().default(true),
+  swarm: SwarmInput.optional(),
 });
 
 export const LaunchInput = z.strictObject({
@@ -90,6 +98,7 @@ export class Launcher {
   #settings: Settings;
   #monitor: SystemMonitor;
   #events: EventBus;
+  #swarm: SwarmBridge | null;
   #loops = new Map<string, LoopState>();
   #starting = 0;
 
@@ -101,6 +110,7 @@ export class Launcher {
     settings: Settings;
     monitor: SystemMonitor;
     events: EventBus;
+    swarm?: SwarmBridge | null;
   }) {
     this.#db = deps.db;
     this.#engine = deps.engine;
@@ -109,6 +119,7 @@ export class Launcher {
     this.#settings = deps.settings;
     this.#monitor = deps.monitor;
     this.#events = deps.events;
+    this.#swarm = deps.swarm ?? null;
   }
 
   // ----- lanzamiento individual -------------------------------------------
@@ -168,10 +179,22 @@ export class Launcher {
 
   // ----- batches -----------------------------------------------------------
 
-  createBatch(input: z.infer<typeof BatchCreateInput>) {
+  async createBatch(input: z.infer<typeof BatchCreateInput>) {
     const filter = resolveFilter(input.filter);
-    const ids = this.#profiles.resolveLaunchable(filter);
-    if (ids.length === 0) throw new HubError(400, 'empty_batch', 'Ningún perfil (sincronizado con Donut) coincide con el filtro');
+    const swarmEnabled = !!input.swarm?.enabled;
+    const logsOnly = swarmEnabled && input.swarm!.mode === 'logs_only';
+    const ids = this.#profiles.resolveLaunchable(filter, logsOnly);
+    if (ids.length === 0) {
+      throw new HubError(
+        400,
+        'empty_batch',
+        logsOnly ? 'Ningún perfil coincide con la selección' : 'Ningún perfil (sincronizado con Donut) coincide con el filtro',
+      );
+    }
+    const streamUrl = input.swarm?.stream_url ?? input.target_url ?? null;
+    if (swarmEnabled && (!streamUrl || streamUrl === 'about:blank')) {
+      throw new HubError(400, 'missing_stream_url', 'Indica una URL de destino o de stream para escuchar');
+    }
     const id = randomUUID();
     tx(this.#db, () => {
       this.#db
@@ -184,7 +207,7 @@ export class Launcher {
           id,
           input.name ?? null,
           JSON.stringify(filter),
-          input.target_url ?? null,
+          input.target_url ?? streamUrl ?? null,
           input.headless ? 1 : 0,
           input.stagger_ms,
           input.jitter_ms,
@@ -197,12 +220,30 @@ export class Launcher {
           input.max_attempts,
           input.on_existing,
         );
-      const ins = this.#db.prepare('INSERT INTO launch_jobs(id, batch_id, profile_id, seq) VALUES (?, ?, ?, ?)');
-      ids.forEach((pid, i) => ins.run(randomUUID(), id, pid, i + 1));
+      const ins = this.#db.prepare('INSERT INTO launch_jobs(id, batch_id, profile_id, seq, status) VALUES (?, ?, ?, ?, ?)');
+      ids.forEach((pid, i) => ins.run(randomUUID(), id, pid, i + 1, logsOnly ? 'running' : 'queued'));
     });
-    if (input.start) this.start(id);
+
+    if (swarmEnabled && this.#swarm) {
+      try {
+        await this.#swarm.startBatchSwarm({
+          batchId: id,
+          streamUrl: streamUrl!,
+          mode: input.swarm!.mode,
+        });
+      } catch (err) {
+        this.#db.prepare('DELETE FROM launch_batches WHERE id = ?').run(id);
+        throw err;
+      }
+    }
+
+    if (logsOnly) {
+      this.#setStatus(id, 'running');
+    } else if (input.start) {
+      await this.start(id);
+    }
     this.#events.emit({ type: 'batch.updated', batchId: id });
-    return this.get(id);
+    return await this.get(id);
   }
 
   #batch(id: string): BatchRow | undefined {
@@ -222,14 +263,14 @@ export class Launcher {
     this.#events.emit({ type: 'batch.updated', batchId: id });
   }
 
-  list() {
+  async list() {
     const rows = this.#db
       .prepare('SELECT * FROM launch_batches ORDER BY created_at DESC LIMIT 200')
       .all() as unknown as BatchRow[];
-    return rows.map((b) => this.#toDto(b));
+    return Promise.all(rows.map((b) => this.#toDto(b)));
   }
 
-  get(id: string) {
+  async get(id: string) {
     const b = this.#batch(id);
     if (!b) throw notFound('Lote');
     const jobs = this.#db
@@ -240,10 +281,10 @@ export class Launcher {
           WHERE j.batch_id = ? ORDER BY j.seq`,
       )
       .all(id);
-    return { ...this.#toDto(b), jobs };
+    return { ...(await this.#toDto(b)), jobs };
   }
 
-  #toDto(b: BatchRow) {
+  async #toDto(b: BatchRow) {
     const counts = Object.fromEntries(
       (
         this.#db
@@ -260,10 +301,11 @@ export class Launcher {
       counts,
       total,
       wait_reason: this.#loops.get(b.id)?.waitReason ?? null,
+      swarm: (await this.#swarm?.getBatchSwarmLive(b.id)) ?? null,
     };
   }
 
-  start(id: string) {
+  async start(id: string) {
     const b = this.#batch(id);
     if (!b) throw notFound('Lote');
     if (b.status === 'completed' || b.status === 'cancelled') {
@@ -274,7 +316,7 @@ export class Launcher {
     return this.get(id);
   }
 
-  pause(id: string) {
+  async pause(id: string) {
     const b = this.#batch(id);
     if (!b) throw notFound('Lote');
     if (b.status !== 'running') throw new HubError(409, 'not_running', 'El lote no está en ejecución');
@@ -283,25 +325,36 @@ export class Launcher {
     return this.get(id);
   }
 
-  cancel(id: string) {
+  async cancel(id: string) {
     const b = this.#batch(id);
     if (!b) throw notFound('Lote');
-    if (b.status === 'completed' || b.status === 'cancelled') return this.get(id);
+    if (b.status === 'completed' || b.status === 'cancelled') {
+      await this.#swarm?.stopBatchSwarm(id);
+      return this.get(id);
+    }
     this.#db
-      .prepare("UPDATE launch_jobs SET status = 'cancelled', finished_at = ? WHERE batch_id = ? AND status = 'queued'")
+      .prepare("UPDATE launch_jobs SET status = 'cancelled', finished_at = ? WHERE batch_id = ? AND status IN ('queued','running')")
       .run(nowIso(), id);
     this.#setStatus(id, 'cancelled');
     this.#loops.get(id)?.abort.abort();
+    await this.#swarm?.stopBatchSwarm(id);
     return this.get(id);
   }
 
   async stopAll(id: string) {
     if (!this.#batch(id)) throw notFound('Lote');
+    await this.#swarm?.stopBatchSwarm(id);
     const sessions = this.#db
       .prepare("SELECT profile_id FROM browser_sessions WHERE batch_id = ? AND status IN ('running','stopping')")
       .all(id) as { profile_id: string }[];
     const errors: string[] = [];
     for (const s of sessions) await this.#sessions.stopProfile(s.profile_id).catch((e) => errors.push(errorMessage(e)));
+    if (this.#swarm?.isLogsOnly(id)) {
+      this.#db
+        .prepare("UPDATE launch_jobs SET status = 'stopped', finished_at = ? WHERE batch_id = ? AND status = 'running'")
+        .run(nowIso(), id);
+      this.#setStatus(id, 'completed');
+    }
     return { stopped: sessions.length - errors.length, errors };
   }
 
@@ -326,7 +379,9 @@ export class Launcher {
       }
     });
     const running = this.#db.prepare("SELECT id FROM launch_batches WHERE status = 'running'").all() as { id: string }[];
-    for (const b of running) this.#spawnLoop(b.id);
+    for (const b of running) {
+      if (!this.#swarm?.isLogsOnly(b.id)) this.#spawnLoop(b.id);
+    }
   }
 
   shutdown() {

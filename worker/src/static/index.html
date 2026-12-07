@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Swarm Worker · CDP</title>
+<style>
+  :root {
+    --bg: #0b0b0e; --panel: #131318; --line: #24242c; --text: #e4e4e7; --muted: #8b8b96; --dim: #5b5b66;
+    --green: #34d399; --amber: #fbbf24; --red: #f87171; --blue: #60a5fa;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, "Segoe UI", sans-serif; }
+  header { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--bg); z-index: 2; }
+  header h1 { font-size: 15px; margin: 0; }
+  .stat { color: var(--muted); font-size: 12px; } .stat b { color: var(--text); }
+  .pill { font-size: 11px; padding: 2px 8px; border-radius: 99px; border: 1px solid var(--line); }
+  .ok { color: var(--green); border-color: #1d4d3c; } .bad { color: var(--red); border-color: #5b2323; }
+  a { color: var(--blue); text-decoration: none; font-size: 12px; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 12px; padding: 12px 16px; min-height: calc(100vh - 50px); }
+  @media (max-width: 1000px) { main { grid-template-columns: 1fr; } }
+  .col { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; display: flex; flex-direction: column; min-height: 0; }
+  section h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0; padding: 10px 12px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; align-items: center; }
+  .body { padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+  label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  input, select, button, textarea { background: #0e0e12; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 7px 9px; font: inherit; }
+  button { cursor: pointer; background: #192231; border-color: #2c3e5a; }
+  button:hover { border-color: var(--blue); }
+  .btn-sm { padding: 3px 8px; font-size: 11px; background: #16161d; border-color: var(--line); }
+  .scroll { overflow-y: auto; padding: 8px 12px; flex: 1; max-height: 55vh; }
+  .ev { padding: 6px 0; border-bottom: 1px dashed #1c1c22; font-size: 12px; }
+  .ev code { font-family: ui-monospace, Consolas, monospace; font-size: 11px; }
+  .tag { display: inline-block; padding: 1px 6px; border-radius: 4px; font-family: ui-monospace, Consolas, monospace; font-size: 11px; background: #1c1c22; margin-right: 6px; }
+  .t-dom { color: var(--green); } .t-job { color: var(--blue); } .t-err { color: var(--red); } .t-ses { color: var(--amber); }
+  .sess-item { display: flex; justify-content: space-between; align-items: center; padding: 6px 0; border-bottom: 1px solid #1b1b22; font-size: 12px; gap: 8px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>⚡ Swarm Worker (CDP)</h1>
+  <span class="stat">Sesiones CDP <b id="h-conn">0</b></span>
+  <span class="stat">Jobs activos <b id="h-act">0</b> · ok <b id="h-ok">0</b> · err <b id="h-err">0</b></span>
+  <span class="stat">Observers <b id="h-obs">0</b></span>
+  <span class="stat">Event loop p99 <b id="h-lag">0 ms</b></span>
+  <a href="/demo-chat" target="_blank">Abrir /demo-chat ↗</a>
+  <span id="ws-pill" class="pill bad">WS desconectado</span>
+</header>
+<main>
+  <div class="col">
+    <section>
+      <h2>Sesiones activas (Hub + Pool) <button class="btn-sm" id="btn-refresh">Actualizar</button></h2>
+      <div class="body" id="sessions-list"><span class="stat">Cargando…</span></div>
+    </section>
+
+    <section>
+      <h2>Enviar evento de escritura (Cola)</h2>
+      <form class="body" id="job-form">
+        <div class="row">
+          <label>session_id
+            <input id="j-sid" required placeholder="UUID de sesión del Hub o demo-1" />
+          </label>
+          <label>target_selector
+            <input id="j-sel" value="#chat-input" required />
+          </label>
+        </div>
+        <label>text
+          <input id="j-text" value="Hola desde Swarm Worker ⚡ ¿qué tal?" required />
+        </label>
+        <div class="row">
+          <label>typing_speed_ms
+            <input id="j-speed" type="number" value="65" min="0" max="2000" />
+          </label>
+          <label>jitter_ratio (0–1)
+            <input id="j-jitter" type="number" step="0.05" value="0.35" min="0" max="1" />
+          </label>
+        </div>
+        <button type="submit">Encolar pulsaciones</button>
+      </form>
+    </section>
+
+    <section>
+      <h2>Lectura pasiva (MutationObserver)</h2>
+      <form class="body" id="obs-form">
+        <div class="row">
+          <label>session_id
+            <input id="o-sid" required placeholder="UUID de sesión" />
+          </label>
+          <label>container_selector
+            <input id="o-cont" value="#messages" required />
+          </label>
+        </div>
+        <div class="row">
+          <label>item_selector (opcional)
+            <input id="o-item" value=".msg span" />
+          </label>
+          <label>url_match (opcional)
+            <input id="o-url" placeholder="/demo-chat" />
+          </label>
+        </div>
+        <button type="submit">Adjuntar MutationObserver</button>
+      </form>
+    </section>
+  </div>
+
+  <section>
+    <h2>Eventos en vivo (WS /ws) <button class="btn-sm" id="btn-clear">Limpiar</button></h2>
+    <div class="scroll" id="events"></div>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c]));
+
+function pushEvent(ev) {
+  const box = $('events');
+  const div = document.createElement('div');
+  div.className = 'ev';
+  const cls = ev.type === 'dom.text' ? 't-dom' : ev.type?.includes('fail') || ev.type?.includes('error') ? 't-err' : ev.type?.startsWith('session.') ? 't-ses' : 't-job';
+  const ts = ev.ts ? new Date(ev.ts).toLocaleTimeString() : new Date().toLocaleTimeString();
+  const detail = ev.type === 'dom.text'
+    ? `<b>${esc(ev.text)}</b> <span class="stat">(${esc(ev.session_id.slice(0,8))})</span>`
+    : `<code>${esc(JSON.stringify(ev))}</code>`;
+  div.innerHTML = `<span class="stat">${ts}</span> <span class="tag ${cls}">${esc(ev.type)}</span> ${detail}`;
+  box.prepend(div);
+  while (box.children.length > 150) box.lastChild.remove();
+}
+
+async function refresh() {
+  const [health, sess] = await Promise.all([
+    fetch('/api/v1/health').then((r) => r.json()),
+    fetch('/api/v1/sessions').then((r) => r.json()),
+  ]);
+  $('h-conn').textContent = health.connected_sessions;
+  $('h-act').textContent = health.jobs.active_jobs;
+  $('h-ok').textContent = health.jobs.completed;
+  $('h-err').textContent = health.jobs.failed;
+  $('h-obs').textContent = health.observers;
+  $('h-lag').textContent = `${health.event_loop_lag_ms.p99} ms`;
+
+  const list = $('sessions-list');
+  const hub = sess.hub ?? [];
+  const connectedIds = new Set((sess.connected ?? []).map((c) => c.session_id));
+  const staticIds = (sess.static ?? []).map((s) => ({ session_id: s.session_id, profile_name: 'manual', tags: [] }));
+  const all = [...hub, ...staticIds.filter((s) => !hub.some((h) => h.session_id === s.session_id))];
+
+  if (!all.length) {
+    list.innerHTML = '<span class="stat">No hay sesiones abiertas todavía. Lanza un perfil en Swarm Hub (:8790) o registra una vía POST /api/v1/sessions.</span>';
+    return;
+  }
+  list.innerHTML = all.map((s) => {
+    const conn = connectedIds.has(s.session_id) ? '<span class="pill ok">CDP conectado</span>' : '<span class="pill">disponible</span>';
+    return `<div class="sess-item">
+      <div><b>${esc(s.profile_name || s.session_id)}</b> <code>${esc(s.session_id)}</code> ${conn}</div>
+      <button class="btn-sm" type="button" onclick="pickSession('${esc(s.session_id)}')">Usar</button>
+    </div>`;
+  }).join('');
+
+  if (!$('j-sid').value && all[0]) pickSession(all[0].session_id);
+}
+
+window.pickSession = (sid) => {
+  $('j-sid').value = sid;
+  $('o-sid').value = sid;
+};
+
+$('btn-refresh').onclick = refresh;
+$('btn-clear').onclick = () => { $('events').innerHTML = ''; };
+
+$('job-form').onsubmit = async (e) => {
+  e.preventDefault();
+  const body = {
+    session_id: $('j-sid').value.trim(),
+    target_selector: $('j-sel').value.trim(),
+    text: $('j-text').value,
+    typing_speed_ms: Number($('j-speed').value),
+    jitter_ratio: Number($('j-jitter').value),
+  };
+  const r = await fetch('/api/v1/jobs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  if (!r.ok) pushEvent({ type: 'http.error', ...(await r.json()) });
+  setTimeout(refresh, 250);
+};
+
+$('obs-form').onsubmit = async (e) => {
+  e.preventDefault();
+  const body = {
+    session_id: $('o-sid').value.trim(),
+    container_selector: $('o-cont').value.trim(),
+    item_selector: $('o-item').value.trim() || undefined,
+    url_match: $('o-url').value.trim() || undefined,
+  };
+  const r = await fetch('/api/v1/observers', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  if (!r.ok) pushEvent({ type: 'http.error', ...(await r.json()) });
+  refresh();
+};
+
+function connectWs() {
+  const ws = new WebSocket(`ws://${location.host}/ws`);
+  ws.onopen = () => { $('ws-pill').textContent = 'WS conectado'; $('ws-pill').className = 'pill ok'; };
+  ws.onclose = () => { $('ws-pill').textContent = 'WS desconectado'; $('ws-pill').className = 'pill bad'; setTimeout(connectWs, 1500); };
+  ws.onmessage = (m) => {
+    const ev = JSON.parse(m.data);
+    pushEvent(ev);
+    if (ev.type?.startsWith('job.') || ev.type?.startsWith('session.') || ev.type?.startsWith('observer.')) refresh();
+  };
+}
+
+connectWs();
+refresh();
+setInterval(refresh, 5000);
+</script>
+</body>
+</html>

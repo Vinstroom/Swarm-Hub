@@ -21,7 +21,15 @@ export function useProxies() {
   });
 }
 
-export function ProfileEditor({ profile, onClose }: { profile: Profile | null; onClose: () => void }) {
+export function ProfileEditor({
+  profile,
+  onClose,
+  onOpenLogs,
+}: {
+  profile: Profile | null;
+  onClose: () => void;
+  onOpenLogs?: (p: Profile) => void;
+}) {
   const qc = useQueryClient();
   const editing = profile !== null;
   const osLocked = editing && !!profile.donut_id;
@@ -79,6 +87,18 @@ export function ProfileEditor({ profile, onClose }: { profile: Profile | null; o
       onClose={onClose}
       footer={
         <>
+          {editing && onOpenLogs && (
+            <Button
+              variant="ghost"
+              className="mr-auto"
+              onClick={() => {
+                onClose();
+                onOpenLogs(profile);
+              }}
+            >
+              Ver logs ({profile.log_count ?? 0})
+            </Button>
+          )}
           <Button variant="ghost" onClick={onClose}>
             Cancelar
           </Button>
@@ -132,7 +152,9 @@ export function ProfileEditor({ profile, onClose }: { profile: Profile | null; o
 
         <div className="grid gap-2">
           <div className="flex items-end justify-between gap-3">
-            <span className="text-xs font-medium text-zinc-400">Persona / configuración (texto libre)</span>
+            <span className="text-xs font-medium text-zinc-400">
+              System Prompt / Personalidad (si quieres prefijo «Bot - », inclúyelo aquí)
+            </span>
             <Select value={format} onChange={(e) => setFormat(e.target.value as PersonaFormat)} className="w-32">
               <option value="text">Texto</option>
               <option value="markdown">Markdown</option>

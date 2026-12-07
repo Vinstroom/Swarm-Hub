@@ -8,7 +8,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
-import WebSocket from 'ws';
+import WebSocket, { WebSocketServer } from 'ws';
 import type { FastifyInstance } from 'fastify';
 import { buildServer, createHub, type Hub } from '../src/app.ts';
 import { loadConfig } from '../src/config.ts';
@@ -339,5 +339,146 @@ describe('Swarm Hub E2E (mock Donut)', () => {
     assert.ok(mock.profiles.has(synced.donut_id));
     const dupes = [...mock.profiles.values()].filter((p) => p.name === 'offline-01');
     assert.equal(dupes.length, 1);
+  });
+
+  test('swarm logs_only: escucha URL en Listen, sincroniza persona_config crudo y guarda logs en el perfil', async () => {
+    const listenCalls: Array<{ method: string; url: string; body?: any }> = [];
+    let syncedPayload: any = null;
+    let agentsWsClient: WebSocket | null = null;
+
+    const fakeListen = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (c) => (body += c));
+      req.on('end', () => {
+        const parsed = body ? JSON.parse(body) : undefined;
+        listenCalls.push({ method: req.method!, url: req.url!, body: parsed });
+        if (req.url === '/api/v1/health') {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          return res.end(JSON.stringify({ ok: true }));
+        }
+        if (req.url === '/api/v1/streams' && req.method === 'POST') {
+          res.writeHead(201, { 'content-type': 'application/json' });
+          return res.end(JSON.stringify({ stream_id: 'st_radio1' }));
+        }
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ ok: true }));
+      });
+    });
+
+    const fakeAgents = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (c) => (body += c));
+      req.on('end', () => {
+        if (req.url === '/api/v1/health') {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          return res.end(JSON.stringify({ ok: true }));
+        }
+        if (req.url === '/api/v1/agents/sync' && req.method === 'PUT') {
+          syncedPayload = JSON.parse(body);
+          res.writeHead(200, { 'content-type': 'application/json' });
+          return res.end(JSON.stringify(syncedPayload.personas));
+        }
+        res.writeHead(404);
+        res.end();
+      });
+    });
+    const fakeAgentsWss = new WebSocketServer({ server: fakeAgents, path: '/ws' });
+    fakeAgentsWss.on('connection', (ws) => {
+      agentsWsClient = ws;
+    });
+
+    await new Promise<void>((r) => fakeListen.listen(0, '127.0.0.1', r));
+    await new Promise<void>((r) => fakeAgents.listen(0, '127.0.0.1', r));
+    const listenPort = (fakeListen.address() as AddressInfo).port;
+    const agentsPort = (fakeAgents.address() as AddressInfo).port;
+
+    const swarmCfg = loadConfig({
+      dbFile: path.join(tmp, 'swarm-hub.db'),
+      hubToken: null,
+      donutUrlEnv: mock.url,
+      donutTokenEnv: 't0k',
+      listenUrl: `http://127.0.0.1:${listenPort}`,
+      agentsUrl: `http://127.0.0.1:${agentsPort}`,
+    });
+    const swarmHub = createHub(swarmCfg);
+    const swarmApp = await buildServer(swarmHub);
+    swarmHub.swarm.start();
+    const swarmUrl = await swarmApp.listen({ host: '127.0.0.1', port: 0 });
+
+    try {
+      const pRes = await fetch(`${swarmUrl}/api/v1/profiles`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          name: 'RadioOyente',
+          tags: ['radio'],
+          persona_config: 'Bot - Comenta las noticias de la radio con ironía corta.',
+        }),
+      });
+      assert.equal(pRes.status, 201);
+      const profile = (await pRes.json()) as { id: string };
+
+      // Espera conexión WS de SwarmBridge a fakeAgents.
+      await waitFor(async () => agentsWsClient !== null);
+
+      const bRes = await fetch(`${swarmUrl}/api/v1/batches`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          filter: 'radio',
+          target_url: 'https://radio.example.com/live.mp3',
+          swarm: { enabled: true, mode: 'logs_only' },
+        }),
+      });
+      assert.equal(bRes.status, 201);
+      const batch = (await bRes.json()) as { id: string; swarm: { stream_id: string; mode: string } };
+      assert.equal(batch.swarm.stream_id, 'st_radio1');
+      assert.equal(batch.swarm.mode, 'logs_only');
+      assert.equal(listenCalls.find((c) => c.url === '/api/v1/streams')?.body.url, 'https://radio.example.com/live.mp3');
+      assert.equal(syncedPayload.personas[0].display_name, 'RadioOyente');
+      assert.equal(syncedPayload.personas[0].raw_persona, true);
+      assert.equal(
+        syncedPayload.personas[0].system_prompt,
+        'Bot - Comenta las noticias de la radio con ironía corta.',
+      );
+
+      // Emite respuesta simulada desde Agents → debe guardarse en logs del perfil.
+      agentsWsClient!.send(
+        JSON.stringify({
+          type: 'agent.output',
+          id: 'out-test-1',
+          agent_id: profile.id,
+          stream_id: 'st_radio1',
+          text: 'Otra subida más, qué sorpresa…',
+          trigger: { text: 'Suben los precios del transporte mañana.' },
+          delay_ms: 2100,
+          llm: { model: 'deepseek-v4-1-flash-1017' },
+        }),
+      );
+
+      const logs = await waitFor(async () => {
+        const list = (await fetch(`${swarmUrl}/api/v1/profiles/${profile.id}/logs`).then((r) => r.json())) as Array<{
+          text: string;
+          trigger_text: string;
+        }>;
+        return list.length > 0 ? list : undefined;
+      });
+      assert.equal(logs[0].text, 'Otra subida más, qué sorpresa…');
+      assert.equal(logs[0].trigger_text, 'Suben los precios del transporte mañana.');
+
+      const stopRes = await fetch(`${swarmUrl}/api/v1/batches/${batch.id}/stop-all`, { method: 'POST', body: '{}' , headers: { 'content-type': 'application/json' }});
+      assert.equal(stopRes.status, 200);
+      assert.ok(listenCalls.some((c) => c.method === 'DELETE' && c.url === '/api/v1/streams/st_radio1'));
+
+      const delLogs = await fetch(`${swarmUrl}/api/v1/profiles/${profile.id}/logs`, { method: 'DELETE' });
+      assert.equal(delLogs.status, 204);
+    } finally {
+      swarmHub.swarm.stop();
+      await swarmApp.close();
+      swarmHub.db.close();
+      fakeAgentsWss.close();
+      await new Promise<void>((r) => fakeListen.close(() => r()));
+      await new Promise<void>((r) => fakeAgents.close(() => r()));
+    }
   });
 });

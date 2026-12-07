@@ -92,6 +92,7 @@ export interface ProfileRow {
 interface ListRow extends ProfileRow {
   tags_json: string;
   session_json: string | null;
+  log_count: number;
 }
 
 const SELECT_LIST = `
@@ -101,7 +102,8 @@ const SELECT_LIST = `
         WHERE pt.profile_id = p.id ORDER BY t.name COLLATE NOCASE)) AS tags_json,
     (SELECT json_object('id', s.id, 'status', s.status, 'cdp_port', s.cdp_port, 'batch_id', s.batch_id,
                         'started_at', s.started_at)
-       FROM browser_sessions s WHERE s.profile_id = p.id AND s.status IN ('running','stopping')) AS session_json
+       FROM browser_sessions s WHERE s.profile_id = p.id AND s.status IN ('running','stopping')) AS session_json,
+    (SELECT count(*) FROM profile_bot_logs l WHERE l.profile_id = p.id) AS log_count
   FROM profiles p`;
 
 function specFromInput(e: z.infer<typeof EngineSpecInput> | undefined): EngineSpec {
@@ -171,6 +173,7 @@ export function toProfileDto(row: ListRow) {
     sync_state: row.sync_state,
     sync_error: row.sync_error,
     row_version: row.row_version,
+    log_count: Number(row.log_count ?? 0),
     session: parseJson<{ id: string; status: string; cdp_port: number; batch_id: string | null } | null>(
       row.session_json,
       null,
@@ -217,15 +220,17 @@ export class ProfileService {
   }
 
   /** IDs que cumplen el filtro y se pueden lanzar (ya existen en Donut). */
-  resolveLaunchable(filter: Filter): string[] {
+  resolveLaunchable(filter: Filter, includeUnsynced = false): string[] {
     const params: SQLInputValue[] = [];
     const where = compileFilter(filter, params);
+    const syncClause = includeUnsynced
+      ? 'p.deleted_at IS NULL'
+      : "p.deleted_at IS NULL AND p.donut_id IS NOT NULL AND p.sync_state IN ('synced','pending_update','error')";
     return (
       this.#db
         .prepare(
           `SELECT p.id FROM profiles p
-            WHERE p.deleted_at IS NULL AND p.donut_id IS NOT NULL
-              AND p.sync_state IN ('synced','pending_update','error') AND ${where}
+            WHERE ${syncClause} AND ${where}
             ORDER BY p.name COLLATE NOCASE`,
         )
         .all(...params) as { id: string }[]
