@@ -29,8 +29,8 @@ class Settings:
     # longitud del mensaje, el modelo puede agotarlo pensando y devolver texto vacío. La longitud real la controlan
     # el prompt (max_chars) y clean_output.
     llm_min_max_tokens: int = 800
-    # top_p / presence_penalty / frequency_penalty / random_seed: sin verificar para este modelo en Mistral.
-    llm_sampling_extras: bool = False
+    # top_p / presence_penalty / frequency_penalty / random_seed: verificados con Mistral para este modelo (200 OK).
+    llm_sampling_extras: bool = True
     max_concurrent_llm: int = 4
     validate_model: bool = True
 

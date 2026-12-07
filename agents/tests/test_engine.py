@@ -358,9 +358,9 @@ def test_cliente_mistral_parsea_reintenta_y_falla_bien():
 
 
 def test_parametros_hacia_mistral_con_presupuesto_de_razonamiento():
-    eng, *_ = make_engine([persona(max_chars=100, temperature=0.8)])
+    eng, *_ = make_engine([persona(max_chars=100, temperature=0.8)], llm_sampling_extras=False)
     params = eng.sampling_params(eng.personas["lucia"])
-    assert params == {"temperature": 0.8, "max_tokens": 800}, "por defecto solo lo verificado: temperature + max_tokens"
-    eng2, *_ = make_engine([persona()], llm_sampling_extras=True)
+    assert params == {"temperature": 0.8, "max_tokens": 800}
+    eng2, *_ = make_engine([persona()])  # por defecto: extras activados (verificados contra Mistral)
     assert {"top_p", "presence_penalty", "frequency_penalty", "random_seed"} <= set(eng2.sampling_params(eng2.personas["lucia"]))
     assert Settings().model == "deepseek-v4-1-flash-1017"

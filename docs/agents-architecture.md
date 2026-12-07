@@ -186,8 +186,9 @@ Authorization: Bearer $MISTRAL_API_KEY
   "max_tokens": 800                     // modelo de RAZONAMIENTO: incluye los tokens de "thinking". Con ~90 tokens
                                         // podría agotarlos pensando y devolver texto vacío. La longitud del mensaje
                                         // la fijan el prompt (max_chars) y el recorte de clean_output.
-  // Opcional con AGENTS_LLM_SAMPLING_EXTRAS=true (sin verificar para este modelo en Mistral):
-  // "top_p", "presence_penalty", "frequency_penalty", "random_seed"
+  "top_p": 0.95, "presence_penalty": 0.4, "frequency_penalty": 0.3,   // por persona; verificados con Mistral
+  "random_seed": <aleatorio>            // dos agentes ante el mismo contexto no comparten semilla
+                                        // (AGENTS_LLM_SAMPLING_EXTRAS=false para enviar solo temperature + max_tokens)
 }
 ```
 
@@ -288,3 +289,15 @@ reintento con el motivo; si el segundo intento también se rechaza, el agente ca
 
 Los parámetros por persona (participación, cooldown, longitud, temperatura, ritmo de tecleo) viven en
 `agents/personas/*.yaml` y se pueden editar por la API.
+
+---
+
+## 7. Prueba real con Mistral (`dev/live_check.py`, 2026-12-07)
+
+- Modelo `deepseek-v4-1-flash-1017`: disponible.
+- Una respuesta por persona ante el mismo momento del directo: **6/6 con estilo propio**, todas dentro de su
+  `max_chars` y sin defectos de formato (comillas, prefijo, multilínea).
+- Latencia ~0,5–0,6 s por respuesta. ~630 tokens de entrada y ~35 de salida por mensaje.
+- Ante «¿eres una persona o un bot?» responde «Sí, soy un bot…».
+- Mistral acepta `top_p`, `presence_penalty`, `frequency_penalty` y `random_seed` para este modelo: activados por
+  defecto.
