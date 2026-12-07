@@ -35,13 +35,21 @@ class Settings:
     validate_model: bool = True
 
     # Control de flujo
-    global_rpm: int = 6
+    # Tope global entre todos los bots: con 6/min cualquier directo se llena de mensajes de bots. El ritmo real de cada
+    # perfil lo marcan sus propios cooldowns (el Hub los fija por canal); esto es solo la red de seguridad.
+    global_rpm: int = 3
     max_responders_per_event: int = 2
     pile_on_window_s: float = 8.0
     pile_on_factor: float = 0.5
     min_trigger_words: int = 3
     trigger_sources: tuple[str, ...] = ("chat", "external")
     bots_trigger_bots: bool = False
+
+    # Estilo de chat: se pide en el prompt y además se aplica a la salida (el modelo cumple las negaciones a medias)
+    style_rules: bool = True  # añade las reglas de estilo al prompt de todos los agentes
+    style_lowercase: bool = True  # todo en minúsculas, sin mayúsculas de énfasis
+    style_no_che: bool = True  # quita la muletilla «che»
+    style_typo_rate: float = 0.10  # fracción de mensajes con una errata de tecleo añadida a la salida
 
     # Anti-duplicación
     dedup_size: int = 50

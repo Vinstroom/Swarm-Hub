@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router';
-import { api, ApiError, type Batch, type Profile } from '../lib/api.ts';
+import { api, ApiError, type Batch, type Channel, type Profile } from '../lib/api.ts';
+import { PLATFORM_LABEL } from '../components/channel.tsx';
 import { ChevronRight, Pause, Play, Rocket, Square, Trash2, X } from 'lucide-react';
 import { Badge, Button, Checkbox, Empty, ErrorBox, ErrorState, Field, Input, LoadingRows, Segmented, Select, TagChip, cx, timeAgo, useDebounced } from '../components/ui.tsx';
 
@@ -45,6 +46,15 @@ const JOB_ONE: Record<string, string> = {
   cancelled: 'cancelado',
 };
 
+const CUSTOM_URL = '__custom';
+
+/** dd/mm/aaaa, igual que el nombre que genera el servidor. */
+function todayLabel(): string {
+  const d = new Date();
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()}`;
+}
+
 const DEFAULTS = {
   stagger_ms: 4000,
   jitter_ms: 1000,
@@ -66,7 +76,8 @@ export function LauncherPage({ preset, clearPreset }: { preset: LaunchPreset | n
   });
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
-  const [name, setName] = useState('');
+  // '' = cada perfil abre sus URLs de inicio · CUSTOM_URL = otra URL escrita a mano · otro valor = id de un canal guardado
+  const [target, setTarget] = useState('');
   const [url, setUrl] = useState('');
   const [headless, setHeadless] = useState(false);
   const [onExisting, setOnExisting] = useState<'attach' | 'skip' | 'restart'>('attach');
@@ -118,12 +129,17 @@ export function LauncherPage({ preset, clearPreset }: { preset: LaunchPreset | n
   });
   const batches = useQuery({ queryKey: ['batches'], queryFn: () => api.get<Batch[]>('/batches'), refetchInterval: 5000 });
 
+  const channelsQ = useQuery({ queryKey: ['channels'], queryFn: () => api.get<Channel[]>('/channels') });
+  // Solo los canales con una página web se pueden abrir en un navegador (no rtmp:// ni srt://).
+  const openable = useMemo(() => (channelsQ.data ?? []).filter((c) => /^https?:\/\//i.test(c.url)), [channelsQ.data]);
+  const chosen = openable.find((c) => c.id === target) ?? null;
+  const urlInvalid = target === CUSTOM_URL && url.trim() !== '' && !/^https?:\/\/\S+$/i.test(url.trim());
+
   const create = useMutation({
     mutationFn: () =>
       api.post<Batch>('/batches', {
-        name: name.trim() || undefined,
         filter,
-        target_url: url.trim() || null,
+        ...(chosen ? { channel_id: chosen.id } : { target_url: target === CUSTOM_URL ? url.trim() || null : null }),
         headless,
         on_existing: onExisting,
         ...nums,
@@ -254,12 +270,47 @@ export function LauncherPage({ preset, clearPreset }: { preset: LaunchPreset | n
           <p className="-mt-1 text-sm text-fg-muted">
             <span className="font-semibold text-fg">{selectedCount}</span> {selectedCount === 1 ? 'perfil seleccionado' : 'perfiles seleccionados'}
           </p>
-          <Field label="URL que abrirán" hint="Opcional. Si la dejas vacía, cada perfil abre sus URLs de inicio.">
-            <Input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…" />
+          <Field
+            label="Canal que abrirán"
+            hint={
+              chosen ? (
+                <>
+                  Abre <span className="text-fg-muted">{chosen.url}</span>. El lote se llamará «{chosen.name} · {todayLabel()} · código».
+                </>
+              ) : target === CUSTOM_URL ? (
+                <>El lote se llamará «Lote · {todayLabel()} · código».</>
+              ) : openable.length === 0 && !channelsQ.isLoading ? (
+                <>
+                  Aún no tienes canales con página web.{' '}
+                  <Link to="/canales" className="text-accent hover:underline">
+                    Añade uno en Canales
+                  </Link>{' '}
+                  para elegirlo aquí.
+                </>
+              ) : (
+                'Cada perfil abre sus propias URLs de inicio.'
+              )
+            }
+          >
+            <Select value={target} onChange={(e) => setTarget(e.target.value)}>
+              <option value="">Ninguno: cada perfil abre sus URLs de inicio</option>
+              {openable.length > 0 && (
+                <optgroup label="Canales guardados">
+                  {openable.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name} · {PLATFORM_LABEL[c.platform]}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              <option value={CUSTOM_URL}>Otra URL…</option>
+            </Select>
           </Field>
-          <Field label="Nombre del lote" hint="Opcional, para reconocerlo en la lista.">
-            <Input value={name} onChange={(e) => setName(e.target.value)} />
-          </Field>
+          {target === CUSTOM_URL && (
+            <Field label="URL" error={url.trim() && !/^https?:\/\/\S+$/i.test(url.trim()) ? 'Debe empezar por http:// o https://' : null}>
+              <Input autoFocus value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…" />
+            </Field>
+          )}
 
           <div className="grid grid-cols-2 gap-4">
             <Field label="Si ya está abierto">
@@ -302,7 +353,7 @@ export function LauncherPage({ preset, clearPreset }: { preset: LaunchPreset | n
             : allí puedes abrir también sus navegadores.
           </p>
           <ErrorBox error={create.error} />
-          <Button variant="primary" icon={Rocket} disabled={!selectedCount || create.isPending} onClick={() => create.mutate()}>
+          <Button variant="primary" icon={Rocket} disabled={!selectedCount || create.isPending || urlInvalid} onClick={() => create.mutate()}>
             {create.isPending ? 'Creando…' : `Abrir ${selectedCount || ''} ${selectedCount === 1 ? 'perfil' : 'perfiles'}`}
           </Button>
         </div>
@@ -353,8 +404,8 @@ function BatchCard({ batch: b }: { batch: Batch }) {
     <div className="rounded-lg border border-line bg-surface">
       <div className="flex flex-wrap items-center gap-3 px-4 py-3">
         <button className="min-w-0 flex-1 text-left" onClick={() => setOpen((o) => !o)}>
-          <div className="flex items-center gap-2">
-            <span className="truncate font-medium text-fg">{b.name || `Lote ${b.id.slice(0, 8)}`}</span>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="font-medium break-words text-fg">{b.name || `Lote ${b.id.slice(0, 8)}`}</span>
             <Badge tone={STATUS_TONE[b.status]}>{STATUS_LABEL[b.status]}</Badge>
             {b.swarm && <Badge title="Lote creado con escucha (ahora se hace desde Canales)">con escucha</Badge>}
           </div>

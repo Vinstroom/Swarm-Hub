@@ -1,13 +1,13 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, NavLink, Route, Routes, useNavigate, useParams } from 'react-router';
 import { ArrowLeft, AudioLines, ChevronRight, ExternalLink, MonitorPlay, Play, Square, Trash2, TriangleAlert } from 'lucide-react';
-import { api, ApiError, type Broadcast, type Channel, type SwarmStatus } from '../lib/api.ts';
+import { api, ApiError, type Broadcast, type Channel, type Frequency, type SwarmStatus } from '../lib/api.ts';
 import { dayLabel, durationLabel, plural, timeLabel } from '../lib/format.ts';
-import { ChannelStatus, LANGUAGES, PLATFORM_LABEL, PlatformIcon } from '../components/channel.tsx';
+import { CONTEXT_EXAMPLE, CONTEXT_MAX_CHARS, ChannelStatus, FREQUENCY_OPTIONS, LANGUAGES, PLATFORM_LABEL, PlatformIcon } from '../components/channel.tsx';
 import { useDialogs } from '../components/dialogs.tsx';
 import { ProfilePicker } from '../components/ProfilePicker.tsx';
-import { Button, Card, Checkbox, Empty, ErrorBox, ErrorState, Field, Input, LoadingPage, LoadingRows, Modal, Select, Status, cx, useTitle } from '../components/ui.tsx';
+import { Button, Card, Checkbox, Empty, ErrorBox, ErrorState, Field, Input, LoadingPage, LoadingRows, Modal, Select, Status, Textarea, cx, useTitle } from '../components/ui.tsx';
 
 const LISTEN_STATE: Record<string, string> = {
   live: 'Recibiendo audio',
@@ -170,6 +170,8 @@ export function ChannelDetailPage() {
           </div>
         )}
       </div>
+
+      <AboutCard key={c.id} channel={c} />
 
       <nav className="mb-6 flex gap-6 border-b border-line" aria-label="Secciones del canal">
         {tab(`/canales/${id}`, 'Transmisiones', true)}
@@ -388,6 +390,104 @@ function ChannelProfiles({ channel }: { channel: Channel }) {
   );
 }
 
+/** "Sobre este canal": lo que el usuario cuenta del canal y la IA lee antes de participar. */
+function AboutCard({ channel }: { channel: Channel }) {
+  const invalidate = useInvalidateChannel(channel.id);
+  const [editing, setEditing] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const [draft, setDraft] = useState(channel.context);
+  const text = channel.context;
+  const flat = text.replace(/\s*\n+\s*/g, ' ');
+  const long = flat.length > 280 || /\n\s*\n/.test(text);
+  const shown = long && !expanded ? (flat.length > 280 ? `${flat.slice(0, 280).trimEnd()}…` : flat) : text;
+
+  const save = useMutation({
+    mutationFn: () => api.patch<Channel>(`/channels/${channel.id}`, { context: draft.trim() }),
+    onSuccess: () => setEditing(false),
+    onSettled: invalidate,
+  });
+
+  const startEditing = () => {
+    setDraft(channel.context);
+    save.reset();
+    setEditing(true);
+  };
+
+  if (editing) {
+    return (
+      <Card
+        className="mb-6"
+        title="Sobre este canal"
+        description="Cuéntale a la IA de qué va: quién lo lleva, de qué habla, cómo es su comunidad… Lo lee antes de cada mensaje y lo usa como trasfondo, sin recitarlo."
+      >
+        <form
+          className="grid gap-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            save.mutate();
+          }}
+        >
+          <Textarea
+            autoFocus
+            rows={7}
+            maxLength={CONTEXT_MAX_CHARS}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            aria-label="Sobre este canal"
+            placeholder={`Por ejemplo: ${CONTEXT_EXAMPLE}`}
+          />
+          <div className="flex flex-wrap items-center gap-3">
+            <Button type="submit" variant="primary" disabled={save.isPending || draft.trim() === text}>
+              {save.isPending ? 'Guardando…' : 'Guardar'}
+            </Button>
+            <Button variant="ghost" onClick={() => setEditing(false)}>
+              Cancelar
+            </Button>
+            <span className="ml-auto text-xs text-fg-subtle tabular-nums">
+              {draft.length.toLocaleString('es')} / {CONTEXT_MAX_CHARS.toLocaleString('es')}
+              {channel.listen_state === 'listening' && ' · se aplica en cuanto guardes'}
+            </span>
+          </div>
+          <ErrorBox error={save.error} />
+        </form>
+      </Card>
+    );
+  }
+
+  if (!text) {
+    return (
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-lg border border-dashed border-line px-5 py-4">
+        <div className="min-w-0">
+          <p className="text-sm font-medium text-fg">Sobre este canal</p>
+          <p className="mt-0.5 max-w-2xl text-sm text-fg-muted">
+            Cuéntale a la IA de qué va el canal (quién lo lleva, de qué habla…) y participará con más criterio.
+          </p>
+        </div>
+        <Button onClick={startEditing}>Añadir contexto</Button>
+      </div>
+    );
+  }
+
+  return (
+    <Card
+      className="mb-6"
+      title="Sobre este canal"
+      actions={
+        <Button size="sm" variant="ghost" onClick={startEditing}>
+          Editar
+        </Button>
+      }
+    >
+      <p className="text-sm leading-relaxed whitespace-pre-wrap text-fg-muted">{shown}</p>
+      {long && (
+        <button type="button" className="mt-2 text-sm text-accent hover:underline" onClick={() => setExpanded((v) => !v)}>
+          {expanded ? 'Ver menos' : 'Ver todo'}
+        </button>
+      )}
+    </Card>
+  );
+}
+
 function ChannelSettings({ channel }: { channel: Channel }) {
   const navigate = useNavigate();
   const qc = useQueryClient();
@@ -397,13 +497,30 @@ function ChannelSettings({ channel }: { channel: Channel }) {
   const [url, setUrl] = useState(channel.url);
   const [language, setLanguage] = useState(channel.language ?? '');
   const listening = channel.listen_state === 'listening';
-  const dirty = name.trim() !== channel.name || url.trim() !== channel.url || language !== (channel.language ?? '');
+  const [frequency, setFrequency] = useState<Frequency>(channel.frequency);
+  const [context, setContext] = useState(channel.context);
+  // Si el contexto se guarda desde la tarjeta de arriba y aquí no hay cambios sin guardar, se actualiza el campo.
+  const lastContext = useRef(channel.context);
+  useEffect(() => {
+    setContext((cur) => (cur === lastContext.current ? channel.context : cur));
+    lastContext.current = channel.context;
+  }, [channel.context]);
+  const dirty =
+    name.trim() !== channel.name ||
+    url.trim() !== channel.url ||
+    language !== (channel.language ?? '') ||
+    frequency !== channel.frequency ||
+    context.trim() !== channel.context;
+  const freq = FREQUENCY_OPTIONS.find((f) => f.value === frequency)!;
+  const people = channel.profile_ids.length;
 
   const save = useMutation({
     mutationFn: () =>
       api.patch<Channel>(`/channels/${channel.id}`, {
         name: name.trim(),
         language: language || null,
+        frequency,
+        context: context.trim(),
         ...(url.trim() !== channel.url ? { url: url.trim() } : {}),
       }),
     onSettled: invalidate,
@@ -437,6 +554,41 @@ function ChannelSettings({ channel }: { channel: Channel }) {
               {LANGUAGES.map((l) => (
                 <option key={l.value} value={l.value}>
                   {l.label}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field
+            label="Sobre este canal (contexto para la IA)"
+            hint={
+              <>
+                Quién lo lleva, de qué habla, cómo es su comunidad… La IA lo lee antes de cada mensaje para saber con quién habla.
+                {listening && ' Se aplica en cuanto guardes.'}
+              </>
+            }
+          >
+            <Textarea
+              rows={6}
+              maxLength={CONTEXT_MAX_CHARS}
+              value={context}
+              onChange={(e) => setContext(e.target.value)}
+              placeholder={`Por ejemplo: ${CONTEXT_EXAMPLE}`}
+            />
+          </Field>
+          <Field
+            label="Frecuencia de los mensajes de la IA"
+            hint={
+              <>
+                Cada perfil espera {freq.range} entre un mensaje y el siguiente.
+                {people > 1 && <> Con {people} perfiles, el canal verá uno cada {Math.max(1, Math.round(freq.avgMin / people))} min de media.</>}
+                {channel.listen_state === 'listening' && ' Se aplica en cuanto guardes.'}
+              </>
+            }
+          >
+            <Select value={frequency} onChange={(e) => setFrequency(e.target.value as Frequency)}>
+              {FREQUENCY_OPTIONS.map((f) => (
+                <option key={f.value} value={f.value}>
+                  {f.label} · cada {f.range}
                 </option>
               ))}
             </Select>

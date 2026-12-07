@@ -51,7 +51,7 @@ export function createHub(cfg: HubConfig, opts: { engine?: BrowserEngine; db?: D
   const channels = new ChannelService(db, events);
   channels.adoptLegacy();
   const swarm = new SwarmBridge(db, events, channels, { listenUrl: cfg.listenUrl, agentsUrl: cfg.agentsUrl });
-  const launcher = new Launcher({ db, engine, profiles, sessions, settings, monitor, events, swarm });
+  const launcher = new Launcher({ db, engine, profiles, sessions, settings, monitor, events, swarm, channels });
   const reconciler = new Reconciler(engine, profiles, sessions, events);
   return { cfg, db, engine, events, monitor, settings, tags, profiles, sessions, channels, swarm, launcher, reconciler };
 }

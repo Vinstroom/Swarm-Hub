@@ -15,10 +15,31 @@ const StreamUrl = z
   .min(1, 'Indica la URL del canal')
   .refine((u) => /^(https?|rtmps?|srt):\/\/\S+$/i.test(u), 'Usa una URL http(s), rtmp(s) o srt');
 
+export const CONTEXT_MAX_CHARS = 4000;
+
+export type Frequency = 'baja' | 'normal' | 'alta';
+const FrequencyInput = z.enum(['baja', 'normal', 'alta']);
+
+/**
+ * Ritmo de los perfiles que escuchan un canal. `cooldown_*` es el tiempo que espera cada perfil, tras escribir, antes de
+ * poder escribir otra vez; `participation_rate` es el % de frases que le "tocan" una vez libre. Lo que cuenta es la
+ * espera: un directo transcribe ~12 frases por minuto, así que la probabilidad casi nunca es el límite.
+ */
+export const FREQUENCY_PRESETS: Record<Frequency, { participation_rate: number; cooldown_min_s: number; cooldown_max_s: number }> = {
+  baja: { participation_rate: 5, cooldown_min_s: 900, cooldown_max_s: 2400 },
+  normal: { participation_rate: 8, cooldown_min_s: 360, cooldown_max_s: 900 },
+  alta: { participation_rate: 12, cooldown_min_s: 180, cooldown_max_s: 480 },
+};
+
+/** De más a menos frecuente. Si un perfil escucha varios canales a la vez, manda el más tranquilo. */
+export const FREQUENCY_ORDER: Frequency[] = ['alta', 'normal', 'baja'];
+
 export const ChannelCreateInput = z.strictObject({
   name: z.string().trim().max(120).optional(),
   url: StreamUrl,
   language: z.string().trim().min(2).max(10).nullable().optional(),
+  context: z.string().trim().max(CONTEXT_MAX_CHARS).optional(),
+  frequency: FrequencyInput.optional(),
   profile_ids: z.array(z.string()).max(500).optional(),
 });
 
@@ -26,6 +47,8 @@ export const ChannelUpdateInput = z.strictObject({
   name: z.string().trim().min(1).max(120).optional(),
   url: StreamUrl.optional(),
   language: z.string().trim().min(2).max(10).nullable().optional(),
+  context: z.string().trim().max(CONTEXT_MAX_CHARS).optional(),
+  frequency: FrequencyInput.optional(),
 });
 
 export const BroadcastListQuery = z.object({
@@ -57,6 +80,8 @@ export interface ChannelRow {
   listen_state: 'idle' | 'listening' | 'error';
   listen_error: string | null;
   browser_batch_id: string | null;
+  context: string;
+  frequency: Frequency;
   created_at: string;
   updated_at: string;
 }
@@ -207,8 +232,17 @@ export class ChannelService {
     const id = randomUUID();
     tx(this.#db, () => {
       this.#db
-        .prepare('INSERT INTO channels(id, name, url, url_norm, platform, language) VALUES (?, ?, ?, ?, ?, ?)')
-        .run(id, input.name?.trim() || defaultChannelName(url), url, norm, platformFor(url), input.language ?? null);
+        .prepare('INSERT INTO channels(id, name, url, url_norm, platform, language, context, frequency) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(
+          id,
+          input.name?.trim() || defaultChannelName(url),
+          url,
+          norm,
+          platformFor(url),
+          input.language ?? null,
+          input.context ?? '',
+          input.frequency ?? 'normal',
+        );
       if (input.profile_ids) this.#writeProfiles(id, input.profile_ids);
     });
     this.#changed(id);
@@ -226,6 +260,14 @@ export class ChannelService {
     if (input.language !== undefined) {
       sets.push('language = ?');
       params.push(input.language);
+    }
+    if (input.context !== undefined) {
+      sets.push('context = ?');
+      params.push(input.context);
+    }
+    if (input.frequency !== undefined) {
+      sets.push('frequency = ?');
+      params.push(input.frequency);
     }
     if (input.url !== undefined && normalizeUrl(input.url) !== c.url_norm) {
       if (c.listen_state === 'listening') {

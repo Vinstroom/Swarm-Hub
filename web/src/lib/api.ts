@@ -227,6 +227,8 @@ export interface BotLog {
   created_at: string;
 }
 
+export type Frequency = 'baja' | 'normal' | 'alta';
+
 export type Platform = 'twitch' | 'youtube' | 'kick' | 'tiktok' | 'facebook' | 'x' | 'stream' | 'web';
 
 export interface Broadcast {
@@ -255,6 +257,10 @@ export interface Channel {
   broadcast_count: number;
   last_broadcast: Broadcast | null;
   listen: { state: string | null; bytes: number; finals: number; error: string | null } | null;
+  /** Lo que el usuario cuenta del canal (quién lo lleva, de qué va…): la IA lo lee antes de participar. */
+  context: string;
+  /** Con qué frecuencia escriben los perfiles que lo escuchan. */
+  frequency: Frequency;
   /** Navegadores abiertos al empezar a escuchar ("también abrir navegadores"). */
   browsers: { batch_id: string; batch_status: string; open: number; total: number } | null;
   created_at: string;

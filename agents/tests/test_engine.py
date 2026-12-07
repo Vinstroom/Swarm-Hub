@@ -14,7 +14,8 @@ from swarm_agents.dedup import DedupRing
 from swarm_agents.engine import Engine
 from swarm_agents.llm import Completion, LlmError, MistralClient
 from swarm_agents.personas import Persona
-from swarm_agents.prompt import SILENCE, build_messages, clean_output
+from swarm_agents.prompt import SILENCE, ChannelInfo, build_messages, clean_output
+from swarm_agents.style import add_typo, apply_style, strip_che
 
 PROMPT = "Eres una persona de prueba con estilo directo y frases cortas. " * 2
 
@@ -78,7 +79,11 @@ def make_engine(personas, llm=None, clock=None, **settings_kw):
     async def emit_dec(d):
         decisions.append(d)
 
-    s = Settings(**{"global_rpm": 10_000, "max_responders_per_event": 100, "pile_on_window_s": 0, **settings_kw})
+    # Estilo desactivado por defecto: estos tests comparan textos exactos. El estilo se prueba aparte.
+    s = Settings(**{
+        "global_rpm": 10_000, "max_responders_per_event": 100, "pile_on_window_s": 0,
+        "style_lowercase": False, "style_no_che": False, "style_typo_rate": 0.0, **settings_kw,
+    })
     eng = Engine(s, llm or ScriptedLlm(), emit_out, emit_dec, clock=clock, rng=random.Random(42))
     eng.set_personas(personas, stagger=False)
     return eng, outputs, decisions, clock
@@ -364,3 +369,116 @@ def test_parametros_hacia_mistral_con_presupuesto_de_razonamiento():
     eng2, *_ = make_engine([persona()])  # por defecto: extras activados (verificados contra Mistral)
     assert {"top_p", "presence_penalty", "frequency_penalty", "random_seed"} <= set(eng2.sampling_params(eng2.personas["lucia"]))
     assert Settings().model == "deepseek-v4-1-flash-1017"
+
+
+# ---------------------------------------------------------------------------- estilo de chat
+
+
+def test_quitar_che_sin_tocar_otras_palabras():
+    assert strip_che("Para mí el pibe Villa te resuelve el partido solo, che.") == "Para mí el pibe Villa te resuelve el partido solo."
+    assert strip_che("Qué desastre atrás, che, boludo.") == "Qué desastre atrás, boludo."
+    assert strip_che("Che, mirá esto") == "mirá esto"
+    assert strip_che("pero che no sé") == "pero no sé"
+    assert strip_che("a la noche hay leche en la cheeseria") == "a la noche hay leche en la cheeseria"
+    assert strip_che("el Che Guevara tenía razón") == "el Che Guevara tenía razón"
+    assert strip_che("che") == ""
+    assert "che" not in strip_che("¡CHE! no puede ser").lower().split()
+
+
+def test_estilo_minusculas_y_sin_che():
+    rng = random.Random(1)
+    assert apply_style("Che, ESTO es una LOCURA, Boca", rng, lowercase=True, no_che=True) == "esto es una locura, boca"
+    assert apply_style("Hola Mundo", rng, lowercase=False, no_che=False) == "Hola Mundo"
+    assert apply_style("che", rng) == ""
+
+
+def test_errata_cambia_una_sola_cosa_y_es_reproducible():
+    base = "¿Qué opinás de la última jugada? Estuvo mística de verdad"
+    seen = set()
+    for seed in range(60):
+        out = add_typo(base, random.Random(seed))
+        assert out != base, "siempre hay dónde poner una errata"
+        assert abs(len(out) - len(base)) <= 1
+        seen.add(out)
+        assert add_typo(base, random.Random(seed)) == out
+    assert len(seen) > 10, "hay variedad de erratas"
+    # sin palabras largas ni tildes ni signos de apertura no hay dónde ponerla: el texto queda intacto
+    assert add_typo("no ya sí", random.Random(0)) in {"no ya sí", "no ya si"}
+
+
+def test_tasa_de_erratas():
+    rng = random.Random(7)
+    text = "me parece que esto sigue estando muy parejo todavía"
+    n = sum(apply_style(text, rng, typo_rate=0.15) != text for _ in range(2000))
+    assert 0.11 < n / 2000 < 0.19
+    assert all(apply_style(text, rng, typo_rate=0.0) == text for _ in range(200))
+    assert all(apply_style(text, rng, typo_rate=1.0) != text for _ in range(200))
+
+
+def test_el_motor_aplica_el_estilo_a_la_salida():
+    async def go():
+        llm = ScriptedLlm(script="Che, QUÉ LOCURA lo de Boca, hermano")
+        eng, outputs, decisions, clock = make_engine([persona()], llm=llm, style_lowercase=True, style_no_che=True)
+        await trigger(eng, clock)
+        return outputs
+
+    outputs = asyncio.run(go())
+    assert outputs[0][1]["text"] == "qué locura lo de boca, hermano"
+
+
+def test_si_solo_queda_la_muletilla_se_calla():
+    async def go():
+        eng, outputs, decisions, clock = make_engine([persona()], llm=ScriptedLlm(script="Che."), style_no_che=True)
+        await trigger(eng, clock)
+        return outputs, decisions
+
+    outputs, decisions = asyncio.run(go())
+    assert outputs == [] and any(d["reason"] == "llm_declined" for d in decisions)
+
+
+def test_reglas_de_estilo_en_todos_los_prompts():
+    ctx = StreamContext(120, 3000)
+    trig = ev("a las seis de la tarde, hora de Madrid")
+    ctx.add(trig)
+    ring = DedupRing(50, 0.55, 0.4, 8)
+    for raw in (False, True):
+        sys_msg, _ = build_messages(persona(raw_persona=raw, display_name="Tomi"), trig, ctx, ring)
+        text = sys_msg["content"]
+        assert "Estilo de escritura" in text and "minúsculas" in text and "«che»" in text and "errata" in text
+        assert text.index("Estilo de escritura") > text.index(PROMPT.strip()), "las reglas van después de la personalidad"
+    sys_msg, _ = build_messages(persona(), trig, ctx, ring, style_rules=False)
+    assert "Estilo de escritura" not in sys_msg["content"]
+
+
+def test_el_contexto_del_canal_va_en_el_system_prompt():
+    ctx = StreamContext(120, 3000)
+    trig = ev("a las seis de la tarde, hora de Madrid")
+    ctx.add(trig)
+    ring = DedupRing(50, 0.55, 0.4, 8)
+    info = ChannelInfo.parse({"name": "Pepe", "context": "Lo lleva Pepe, un streamer de fútbol. Habla de Boca y del VAR."})
+    sys_msg, user = build_messages(persona(), trig, ctx, ring, channel=info)
+    content = sys_msg["content"]
+    assert "## Sobre este canal" in content and "Lo lleva Pepe" in content and "no lo recites" in content
+    assert "Lo lleva Pepe" not in user["content"], "es trasfondo estable: va en el system, no en cada disparador"
+    assert content.index("Sobre este canal") < content.index("Reglas del servicio")
+    # sin texto no hay bloque
+    for empty in (None, ChannelInfo(), ChannelInfo.parse({"name": "Pepe", "context": "   "}), ChannelInfo.parse("basura")):
+        assert "Sobre este canal" not in build_messages(persona(), trig, ctx, ring, channel=empty)[0]["content"]
+    assert len(ChannelInfo.parse({"context": "x" * 9000}).context) == 3000
+
+
+def test_el_motor_pasa_el_contexto_del_canal_al_modelo():
+    async def go():
+        llm = ScriptedLlm()
+        eng, outputs, decisions, clock = make_engine([persona()], llm=llm)
+        eng.set_channels({"st_a": {"name": "Pepe", "context": "Lo lleva Pepe."}, "st_b": {"name": "Otro", "context": ""}})
+        await trigger(eng, clock)
+        return llm, eng
+
+    llm, eng = asyncio.run(go())
+    assert "Lo lleva Pepe." in llm.calls[0][0]["content"]
+    assert eng.snapshot()["channels"] == {"st_a": {"name": "Pepe", "context_chars": 14}, "st_b": {"name": "Otro", "context_chars": 0}}
+
+
+def test_limite_global_por_defecto_es_prudente():
+    assert Settings().global_rpm <= 3

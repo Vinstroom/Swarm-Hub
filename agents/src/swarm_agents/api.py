@@ -216,6 +216,10 @@ def create_app(settings: Settings, llm: LlmClient | None = None) -> FastAPI:
             for p in personas:
                 state["store"].save_persona(p)
                 eng().upsert_persona(p)
+        # Información de los canales ({stream_id: {name, context}}): solo se toca si el Hub la envía.
+        channels = body.get("channels")
+        if isinstance(channels, dict):
+            eng().set_channels(channels)
         return [p.model_dump() for p in personas]
 
     @app.post("/api/v1/agents", status_code=201)

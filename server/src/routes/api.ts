@@ -180,7 +180,15 @@ export function registerRoutes(app: FastifyInstance, hub: Hub) {
   app.get('/api/v1/channels/:id', async (req) => channelDto(IdParams.parse(req.params).id));
   app.patch('/api/v1/channels/:id', async (req) => {
     const { id } = IdParams.parse(req.params);
-    channels.update(id, ChannelUpdateInput.parse(req.body));
+    const before = channels.row(id);
+    const after = channels.update(id, ChannelUpdateInput.parse(req.body));
+    // Si está escuchando, Agents debe enterarse ya del nuevo contexto, ritmo o nombre.
+    if (
+      after.listen_state === 'listening' &&
+      (after.context !== before.context || after.frequency !== before.frequency || after.name !== before.name)
+    ) {
+      await swarm.refreshAgents().catch(() => {});
+    }
     return channelDto(id);
   });
   app.delete('/api/v1/channels/:id', async (req, reply) => {
@@ -208,9 +216,8 @@ export function registerRoutes(app: FastifyInstance, hub: Hub) {
         if (!ids.length) throw new HubError(400, 'no_profiles', 'Asigna perfiles al canal para abrir sus navegadores');
         const batch = await launcher.createBatch(
           BatchCreateInput.parse({
-            name: `Canal ${c.name}`,
+            channel_id: c.id,
             filter: { ids },
-            target_url: /^https?:\/\//i.test(c.url) ? c.url : null,
           }),
         );
         channels.setBrowserBatch(id, batch.id);

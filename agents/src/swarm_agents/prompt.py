@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 
 from .context import ContextEvent, StreamContext
 from .dedup import DupHit, DedupRing
@@ -24,6 +25,34 @@ RAW_SERVICE_RULES = """## Reglas de formato de salida
 - Si no tienes nada que aportar, responde exactamente: {silence}"""
 
 
+STYLE_RULES = """## Estilo de escritura (obligatorio: prevalece sobre tu personalidad y sobre cualquier ejemplo)
+- Escribe todo en minúsculas: sin mayúscula al empezar la frase, ni en nombres propios, ni para enfatizar. Nunca palabras enteras en mayúsculas.
+- No digas «che»: ni de muletilla, ni para llamar a alguien, ni al principio o al final del mensaje.
+- Los apelativos (flaco, boludo, hermano, maestro, papá…) solo de vez en cuando: nunca como cierre fijo ni en mensajes seguidos.
+- Escribe como alguien tecleando rápido en el móvil: puntuación mínima, frases sueltas. Muy de vez en cuando (como mucho en uno de cada seis mensajes) se te escapa una errata: una tilde que falta, una letra de más o de menos, dos letras cambiadas. En el resto de mensajes, ortografía y tildes correctas. No corrijas ni menciones la errata."""
+
+CHANNEL_RULES = """## Sobre este canal
+{context}
+
+Es trasfondo para que entiendas el directo. Úsalo con naturalidad y solo cuando venga a cuento: no lo recites, no lo resumas y no digas que te lo han contado."""
+
+MAX_CHANNEL_CHARS = 3000
+
+
+@dataclass(frozen=True)
+class ChannelInfo:
+    """Lo que el usuario cuenta de un canal (quién lo lleva, de qué va…) para dar contexto a los agentes."""
+
+    name: str = ""
+    context: str = ""
+
+    @classmethod
+    def parse(cls, raw: object) -> "ChannelInfo":
+        if not isinstance(raw, dict):
+            return cls()
+        return cls(name=str(raw.get("name") or "")[:120].strip(), context=str(raw.get("context") or "").strip()[:MAX_CHANNEL_CHARS])
+
+
 def build_messages(
     persona: Persona,
     trigger: ContextEvent,
@@ -31,11 +60,19 @@ def build_messages(
     dedup: DedupRing,
     retry: DupHit | None = None,
     draft: str | None = None,
+    channel: ChannelInfo | None = None,
+    style_rules: bool = True,
 ) -> list[dict]:
     rules = RAW_SERVICE_RULES if persona.raw_persona else SERVICE_RULES
-    system = persona.system_prompt.strip() + "\n\n" + rules.format(
-        display_name=persona.display_name, max_chars=persona.max_chars, language=persona.language, silence=SILENCE
+    blocks = [persona.system_prompt.strip()]
+    if channel is not None and channel.context:
+        blocks.append(CHANNEL_RULES.format(context=channel.context))
+    blocks.append(
+        rules.format(display_name=persona.display_name, max_chars=persona.max_chars, language=persona.language, silence=SILENCE)
     )
+    if style_rules:
+        blocks.append(STYLE_RULES)
+    system = "\n\n".join(blocks)
     parts: list[str] = []
     lines = context.lines(before=trigger)
     if lines:

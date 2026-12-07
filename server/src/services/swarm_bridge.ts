@@ -3,7 +3,7 @@ import WebSocket from 'ws';
 import { nowIso, type Db } from '../db/db.ts';
 import type { EventBus } from '../lib/events.ts';
 import { errorMessage, HubError, sleep } from '../lib/util.ts';
-import type { ChannelRow, ChannelService } from './channels.ts';
+import { FREQUENCY_ORDER, FREQUENCY_PRESETS, type ChannelRow, type ChannelService, type Frequency } from './channels.ts';
 
 export interface BotLogRow {
   id: string;
@@ -222,9 +222,22 @@ export class SwarmBridge {
   async stopChannel(channelId: string): Promise<ChannelRow> {
     const c = this.#channels.row(channelId);
     this.#channels.setListenState(channelId, 'idle');
-    if (c.stream_id) await this.#releaseStream(c.stream_id);
+    if (c.stream_id) {
+      // Un lote antiguo con escucha sobre este mismo stream también cuenta como "escuchar este canal": si no se
+      // detuviera aquí, el stream seguiría transcribiéndose (y gastando GPU) aunque el canal figure como detenido.
+      const legacy = this.#db
+        .prepare("SELECT batch_id FROM batch_swarms WHERE stream_id = ? AND status = 'active'")
+        .all(c.stream_id) as Array<{ batch_id: string }>;
+      for (const b of legacy) await this.stopBatchSwarm(b.batch_id);
+      await this.#releaseStream(c.stream_id);
+    }
     await this.#syncActiveAgents().catch(() => {});
     return this.#channels.row(channelId);
+  }
+
+  /** Reenvía a Agents personas, ritmo y contexto de canales (p. ej. tras editar el contexto de un canal que escucha). */
+  refreshAgents(): Promise<void> {
+    return this.#syncActiveAgents();
   }
 
   /** Cambia los perfiles asignados y, si el canal está escuchando, los sincroniza con Agents. */
@@ -399,8 +412,13 @@ export class SwarmBridge {
       )
       .all() as Array<{ id: string; name: string; persona_config: string; stream_id: string }>;
 
-    const byProfile = new Map<string, { id: string; name: string; prompt: string; streams: Set<string> }>();
+    const byProfile = new Map<string, { id: string; name: string; prompt: string; streams: Set<string>; slowest: Frequency }>();
+    const channelInfo: Record<string, { name: string; context: string }> = {};
     for (const r of rows) {
+      const channel = this.#channels.byStreamId(r.stream_id);
+      if (channel) channelInfo[r.stream_id] = { name: channel.name, context: channel.context };
+      const frequency: Frequency = channel?.frequency ?? 'normal';
+
       let item = byProfile.get(r.id);
       if (!item) {
         item = {
@@ -408,8 +426,11 @@ export class SwarmBridge {
           name: r.name,
           prompt: r.persona_config.trim() || `Participa de forma natural con la personalidad de ${r.name}.`,
           streams: new Set(),
+          slowest: frequency,
         };
         byProfile.set(r.id, item);
+      } else if (FREQUENCY_ORDER.indexOf(frequency) > FREQUENCY_ORDER.indexOf(item.slowest)) {
+        item.slowest = frequency;
       }
       item.streams.add(r.stream_id);
     }
@@ -421,12 +442,13 @@ export class SwarmBridge {
       raw_persona: true,
       enabled: true,
       streams: [...p.streams],
+      ...FREQUENCY_PRESETS[p.slowest],
     }));
 
     const res = await fetch(`${this.#agentsUrl}/api/v1/agents/sync`, {
       method: 'PUT',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ personas, replace: true }),
+      body: JSON.stringify({ personas, channels: channelInfo, replace: true }),
       signal: AbortSignal.timeout(5000),
     });
     if (!res.ok) {

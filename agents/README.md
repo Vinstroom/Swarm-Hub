@@ -61,6 +61,7 @@ Las 6 incluidas:
 | | |
 |---|---|
 | `GET/POST /api/v1/agents` · `GET/PATCH/DELETE /api/v1/agents/{id}` | CRUD de personas (validación completa) |
+| `PUT /api/v1/agents/sync` | Sustituye las personas `{personas: [...], channels?: {stream_id: {name, context}}, replace}`. `channels` es el texto «Sobre este canal» que el usuario escribe en el Hub: va al system prompt de los agentes que escuchan ese stream |
 | `POST /api/v1/agents/{id}/reset-cooldown` | |
 | `POST /api/v1/events` | Evento manual `{text, kind: event\|transcript, source, author, stream_id}` |
 | `GET /api/v1/outputs` · `GET /api/v1/decisions` | Salidas emitidas y registro de decisiones (con `p`, `roll` y motivo) |
@@ -82,17 +83,27 @@ Cualquier campo de `Settings` (`src/swarm_agents/config.py`) se puede fijar con 
 
 | Variable | Defecto | |
 |---|---|---|
-| `AGENTS_GLOBAL_RPM` | 6 | Respuestas por minuto entre todos los agentes |
+| `AGENTS_GLOBAL_RPM` | 3 | Respuestas por minuto entre todos los agentes (red de seguridad: el ritmo real de cada perfil lo marcan sus cooldowns, que el Hub fija por canal) |
 | `AGENTS_MAX_RESPONDERS_PER_EVENT` | 2 | |
 | `AGENTS_PILE_ON_WINDOW_S` / `AGENTS_PILE_ON_FACTOR` | 8 / 0.5 | Baja la probabilidad si otro bot acaba de hablar |
 | `AGENTS_DEDUP_SIZE` / `AGENTS_DEDUP_THRESHOLD` | 50 / 0.55 | Ring anti-duplicación |
+| `AGENTS_STYLE_RULES` | `true` | Añade al prompt de **todos** los agentes las reglas de estilo (minúsculas, sin «che», errata ocasional) |
+| `AGENTS_STYLE_LOWERCASE` / `AGENTS_STYLE_NO_CHE` | `true` / `true` | Filtro sobre la salida: todo en minúsculas y sin la muletilla «che» (el modelo cumple las negaciones a medias) |
+| `AGENTS_STYLE_TYPO_RATE` | `0.10` | Fracción de mensajes a los que se añade una errata de tecleo (tilde que falta, letras cambiadas…) |
 | `AGENTS_TRIGGER_SOURCES` | `chat,external` | Fuentes de eventos que disparan, además de la voz |
 | `AGENTS_LISTEN_URL` | `http://127.0.0.1:8791` | Vacío = sin Listen |
 | `AGENTS_FEEDBACK_TO_LISTEN` | `true` | Inyecta los mensajes de los bots en el contexto de Listen (`source=bot`) |
 
+## Estilo de chat
+
+Las reglas del prompt (`STYLE_RULES` en `prompt.py`) se añaden **después** de la personalidad y prevalecen sobre ella y
+sobre sus ejemplos. Como pedir «no digas che» funciona a medias, la salida pasa además por `style.py`: minúsculas,
+sin la muletilla «che» (no toca «leche», «noche» ni «el Che» de Guevara) y una errata ocasional. Para ver el resultado
+con el modelo real y tus personalidades: `uv run python dev/style_check.py [--context "texto"]`.
+
 ## Tests
 
 ```bash
-uv run pytest -q     # 27 tests: probabilidad, cooldowns, límite global, reservas concurrentes, anti-duplicación,
-                     # prompt, cliente Mistral (HTTP simulado) e integración con un Listen simulado
+uv run pytest -q     # 40 tests: probabilidad, cooldowns, límite global, reservas concurrentes, anti-duplicación,
+                     # prompt, estilo de chat, contexto de canal, cliente Mistral (HTTP simulado) e integración con un Listen simulado
 ```

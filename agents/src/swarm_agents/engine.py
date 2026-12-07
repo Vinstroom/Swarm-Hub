@@ -17,8 +17,9 @@ from .context import ContextEvent, StreamContext
 from .dedup import DedupRing
 from .llm import LlmClient, LlmError
 from .personas import Persona
-from .prompt import build_messages, clean_output
+from .prompt import ChannelInfo, build_messages, clean_output
 from .ratelimit import GlobalLimiter
+from .style import apply_style
 
 EmitFn = Callable[[dict], Awaitable[None]]
 
@@ -76,6 +77,8 @@ class Engine:
         self.personas: dict[str, Persona] = {}
         self.state: dict[str, AgentState] = {}
         self.contexts: dict[str, StreamContext] = {}
+        self.channels: dict[str, ChannelInfo] = {}  # stream_id → lo que el usuario cuenta del canal
+        self._style_rng = random.Random()  # aparte de self.rng para no alterar la secuencia de decisiones
         self.dedup = DedupRing(settings.dedup_size, settings.dedup_threshold, settings.dedup_self_threshold, settings.dedup_opener_window)
         self.limiter = GlobalLimiter(settings.global_rpm, clock)
         self.decisions: deque[dict] = deque(maxlen=1000)
@@ -105,6 +108,10 @@ class Engine:
     def reset_cooldown(self, agent_id: str) -> None:
         if agent_id in self.state:
             self.state[agent_id].cooldown_until = 0.0
+
+    def set_channels(self, channels: dict) -> None:
+        """Sustituye la información de canales (la fuente de verdad es el Hub, que la reenvía al reconectar)."""
+        self.channels = {sid: ChannelInfo.parse(raw) for sid, raw in channels.items()}
 
     def context_for(self, stream_id: str) -> StreamContext:
         ctx = self.contexts.get(stream_id)
@@ -216,12 +223,20 @@ class Engine:
             retry_hit, draft, completion, text = None, None, None, None
             attempts = 0
             for attempts in (1, 2):
-                messages = build_messages(p, ev, ctx, self.dedup, retry=retry_hit, draft=draft)
+                messages = build_messages(
+                    p, ev, ctx, self.dedup, retry=retry_hit, draft=draft,
+                    channel=self.channels.get(ev.stream_id), style_rules=self.s.style_rules,
+                )
                 async with self._sem:
                     completion = await self.llm.complete(self.s.model, messages, **self.sampling_params(p))
                 st.prompt_tokens += completion.prompt_tokens
                 st.completion_tokens += completion.completion_tokens
                 text = clean_output(completion.text, p)
+                if text is not None:
+                    text = apply_style(
+                        text, self._style_rng, lowercase=self.s.style_lowercase, no_che=self.s.style_no_che,
+                        typo_rate=self.s.style_typo_rate,
+                    ) or None
                 if text is None:
                     return await self._finish(p, ev, d, "llm_declined")
                 hit = self.dedup.check(text, p.id)
@@ -323,6 +338,7 @@ class Engine:
                 "triggers_seen": self.triggers_seen,
                 "dedup_size": len(self.dedup),
             },
+            "channels": {sid: {"name": c.name, "context_chars": len(c.context)} for sid, c in self.channels.items()},
             "agents": [
                 {
                     "agent_id": p.id,

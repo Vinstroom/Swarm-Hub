@@ -7,6 +7,7 @@ import type { EventBus } from '../lib/events.ts';
 import type { SystemMonitor } from '../lib/monitor.ts';
 import { HubError, errorMessage, notFound, parseJson, randInt, sleep } from '../lib/util.ts';
 import { resolveFilter } from '../filter/filter.ts';
+import type { ChannelService } from './channels.ts';
 import type { ProfileRow, ProfileService } from './profiles.ts';
 import type { SessionRow, SessionService } from './sessions.ts';
 import type { Settings } from './settings.ts';
@@ -24,7 +25,10 @@ const SwarmInput = z.strictObject({
 });
 
 export const BatchCreateInput = z.strictObject({
+  /** Si se omite, el lote se llama «<canal> · <fecha> · <código>» (o «Lote · …» si no hay canal). */
   name: z.string().trim().max(120).optional(),
+  /** Canal guardado al que se abrirán los navegadores: aporta la URL (si no se indica otra) y el nombre del lote. */
+  channel_id: z.string().optional(),
   filter: z.unknown(),
   target_url: TargetUrl.nullable().optional(),
   headless: z.boolean().default(false),
@@ -46,6 +50,12 @@ export const LaunchInput = z.strictObject({
   url: TargetUrl.optional(),
   headless: z.boolean().optional(),
 });
+
+/** dd/mm/aaaa en hora local. */
+export function formatBatchDate(d: Date): string {
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()}`;
+}
 
 export type BatchStatus = 'pending' | 'running' | 'paused' | 'completed' | 'cancelled';
 
@@ -99,6 +109,7 @@ export class Launcher {
   #monitor: SystemMonitor;
   #events: EventBus;
   #swarm: SwarmBridge | null;
+  #channels: ChannelService | null;
   #loops = new Map<string, LoopState>();
   #starting = 0;
 
@@ -111,6 +122,7 @@ export class Launcher {
     monitor: SystemMonitor;
     events: EventBus;
     swarm?: SwarmBridge | null;
+    channels?: ChannelService | null;
   }) {
     this.#db = deps.db;
     this.#engine = deps.engine;
@@ -120,6 +132,19 @@ export class Launcher {
     this.#monitor = deps.monitor;
     this.#events = deps.events;
     this.#swarm = deps.swarm ?? null;
+    this.#channels = deps.channels ?? null;
+  }
+
+  /** «<canal> · 07/12/2026 · A3F9». El código sale del id del lote; se alarga si ya hay otro lote con ese nombre. */
+  #batchName(id: string, channelName: string | null): string {
+    const base = channelName ?? 'Lote';
+    const date = formatBatchDate(new Date());
+    const hex = id.replaceAll('-', '').toUpperCase();
+    for (let len = 4; len < hex.length; len++) {
+      const name = `${base} · ${date} · ${hex.slice(0, len)}`;
+      if (!this.#db.prepare('SELECT 1 FROM launch_batches WHERE name = ?').get(name)) return name;
+    }
+    return `${base} · ${date} · ${hex}`;
   }
 
   // ----- lanzamiento individual -------------------------------------------
@@ -191,11 +216,19 @@ export class Launcher {
         logsOnly ? 'Ningún perfil coincide con la selección' : 'Ningún perfil (sincronizado con Donut) coincide con el filtro',
       );
     }
-    const streamUrl = input.swarm?.stream_url ?? input.target_url ?? null;
+    // Canal de destino: el elegido por id o, si solo hay URL, el que la tenga guardada.
+    const channel = input.channel_id
+      ? (this.#channels?.row(input.channel_id) ?? null)
+      : input.target_url
+        ? (this.#channels?.byUrl(input.target_url) ?? null)
+        : null;
+    const targetUrl = input.target_url ?? (channel && /^https?:\/\//i.test(channel.url) ? channel.url : null);
+    const streamUrl = input.swarm?.stream_url ?? targetUrl ?? null;
     if (swarmEnabled && (!streamUrl || streamUrl === 'about:blank')) {
       throw new HubError(400, 'missing_stream_url', 'Indica una URL de destino o de stream para escuchar');
     }
     const id = randomUUID();
+    const name = input.name || this.#batchName(id, channel?.name ?? null);
     tx(this.#db, () => {
       this.#db
         .prepare(
@@ -205,9 +238,9 @@ export class Launcher {
         )
         .run(
           id,
-          input.name ?? null,
+          name,
           JSON.stringify(filter),
-          input.target_url ?? streamUrl ?? null,
+          targetUrl ?? streamUrl ?? null,
           input.headless ? 1 : 0,
           input.stagger_ms,
           input.jitter_ms,

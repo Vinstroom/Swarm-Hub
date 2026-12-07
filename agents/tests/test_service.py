@@ -142,7 +142,7 @@ def env(tmp_path_factory):
     settings = Settings(
         port=aport, data_dir=tmp / "data", personas_dir=pdir, llm="fake",
         listen_url=f"http://127.0.0.1:{lport}", global_rpm=100, max_responders_per_event=2, pile_on_window_s=0,
-        output_jsonl=tmp / "data" / "out.jsonl",
+        output_jsonl=tmp / "data" / "out.jsonl", style_lowercase=False, style_no_che=False, style_typo_rate=0.0,
     )
     llm = FakeLlm(seed=1, silence_rate=0.0, latency_ms=(20, 60))
     agents = Server(create_app(settings, llm=llm), aport).start()
@@ -301,3 +301,16 @@ def test_sync_raw_persona_sin_prefijo_forzado(env):
     assert items[0]["raw_persona"] is True
     listed = api.get("/api/v1/agents").json()
     assert [a["id"] for a in listed] == ["oyente-rock"]
+
+
+def test_sync_guarda_el_contexto_de_los_canales(env):
+    api = env["api"]
+    persona = {"id": "p1", "display_name": "Tomi", "system_prompt": "Sos Tomi, un pibe de Buenos Aires que mira streams de fútbol.", "raw_persona": True}
+    r = api.put("/api/v1/agents/sync", json={"personas": [persona], "channels": {"st_x": {"name": "Pepe", "context": "Lo lleva Pepe."}}})
+    assert r.status_code == 200
+    assert api.get("/api/v1/state").json()["channels"] == {"st_x": {"name": "Pepe", "context_chars": 14}}
+    # sin la clave "channels" no se toca; con un objeto vacío se limpia
+    api.put("/api/v1/agents/sync", json={"personas": [persona]})
+    assert "st_x" in api.get("/api/v1/state").json()["channels"]
+    api.put("/api/v1/agents/sync", json={"personas": [persona], "channels": {}})
+    assert api.get("/api/v1/state").json()["channels"] == {}

@@ -17,6 +17,9 @@ Arquitectura y decisiones: [`docs/architecture.md`](docs/architecture.md).
   participan, empiezas o detienes la escucha y, si quieres, abres también sus navegadores en la URL del canal.
   Cada transmisión (bloque continuo de audio; se corta tras 15 min sin actividad) queda guardada por día con su
   transcripción y, intercalado, lo que pensó decir cada perfil. Se puede buscar, copiar y descargar en `.txt`.
+  Cada canal tiene un texto **«Sobre este canal»** (quién lo lleva, de qué habla, cómo es su comunidad…) que la IA lee
+  como trasfondo antes de participar, y una **frecuencia** (poca / normal / mucha) que fija cada cuánto escribe cada
+  perfil: normal = entre 6 y 15 min. Ambos se aplican en caliente aunque el canal esté escuchando.
 - **Perfiles**: lista con filtros por tags. La ficha de cada perfil muestra su **Actividad** (lo que la IA pensaba
   decir, por canal y transmisión, con enlace al minuto exacto de la transcripción), su **Personalidad** (el system
   prompt) y sus **Ajustes** de navegador.
@@ -101,6 +104,7 @@ Para leer la persona de un perfil: `GET /api/v1/profiles/<profile_id>` → `pers
 | `GET/POST /api/v1/channels` · `GET/PATCH/DELETE /api/v1/channels/:id` | Canales: URLs de stream guardadas (`{url, name?, language?, profile_ids?}`) |
 | `POST /api/v1/channels/:id/listen` · `/stop` · `PUT /channels/:id/profiles` | Escuchar un canal con los perfiles asignados (Listen + Agents) |
 | `GET /api/v1/channels/:id/broadcasts` · `/broadcasts/:bid` | Transmisiones (bloques de actividad, corte tras 15 min sin audio) y su transcripción con los mensajes de la IA |
+| `PATCH /api/v1/channels/:id` | `{name?, url?, language?, context?, frequency?: baja\|normal\|alta}` (`context` hasta 4000 caracteres) |
 | `GET /api/v1/profiles/:id/logs` | Lo que la IA pensaba decir (`?channel_id`, `broadcast_id`, `from`, `to`, `include_discarded=1`) |
 
 ## Seguridad

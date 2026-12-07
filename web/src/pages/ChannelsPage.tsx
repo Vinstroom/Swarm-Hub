@@ -4,9 +4,9 @@ import { Link, useNavigate } from 'react-router';
 import { Copy, Pencil, Plus, Radio, Trash2 } from 'lucide-react';
 import { api, type Channel } from '../lib/api.ts';
 import { durationLabel, plural, timeLabel, whenLabel } from '../lib/format.ts';
-import { ChannelStatus, LANGUAGES, PLATFORM_LABEL, PlatformIcon } from '../components/channel.tsx';
+import { CONTEXT_EXAMPLE, CONTEXT_MAX_CHARS, ChannelStatus, LANGUAGES, PLATFORM_LABEL, PlatformIcon } from '../components/channel.tsx';
 import { useDialogs } from '../components/dialogs.tsx';
-import { Button, Empty, ErrorBox, ErrorState, Field, Input, LoadingRows, Menu, Modal, PageHeader, Select, useTitle } from '../components/ui.tsx';
+import { Button, Empty, ErrorBox, ErrorState, Field, Input, LoadingRows, Menu, Modal, PageHeader, Select, Textarea, useTitle } from '../components/ui.tsx';
 
 
 export function ChannelsPage() {
@@ -145,6 +145,7 @@ function AddChannelDialog({ onClose }: { onClose: () => void }) {
   const [url, setUrl] = useState('');
   const [name, setName] = useState('');
   const [language, setLanguage] = useState('');
+  const [context, setContext] = useState('');
   const validUrl = /^(https?|rtmps?|srt):\/\/\S+$/i.test(url.trim());
 
   const create = useMutation({
@@ -153,6 +154,7 @@ function AddChannelDialog({ onClose }: { onClose: () => void }) {
         url: url.trim(),
         ...(name.trim() ? { name: name.trim() } : {}),
         ...(language ? { language } : {}),
+        ...(context.trim() ? { context: context.trim() } : {}),
       }),
     onSuccess: (c) => {
       void qc.invalidateQueries({ queryKey: ['channels'] });
@@ -201,6 +203,9 @@ function AddChannelDialog({ onClose }: { onClose: () => void }) {
               </option>
             ))}
           </Select>
+        </Field>
+        <Field label="Sobre este canal" hint="Opcional. Quién lo lleva, de qué habla, cómo es su comunidad… La IA lo usa como contexto. Puedes añadirlo o cambiarlo después.">
+          <Textarea rows={4} maxLength={CONTEXT_MAX_CHARS} value={context} onChange={(e) => setContext(e.target.value)} placeholder={`Por ejemplo: ${CONTEXT_EXAMPLE}`} />
         </Field>
         <ErrorBox error={create.error} />
         <button type="submit" hidden />

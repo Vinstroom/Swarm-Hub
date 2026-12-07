@@ -114,7 +114,10 @@ describe('Canales E2E (Listen y Agents falsos)', () => {
       req.on('data', (c) => (body += c));
       req.on('end', () => {
         listenCalls.push({ method: req.method!, url: req.url!, body: body ? JSON.parse(body) : undefined });
-        if (req.url === '/api/v1/streams' && req.method === 'POST') return json(res, 201, { stream_id: 'st_pepe' });
+        if (req.url === '/api/v1/streams' && req.method === 'POST') {
+          // Un id por URL, como hace Listen: .../pepe → st_pepe, .../otro → st_otro
+          return json(res, 201, { stream_id: 'st_' + String(listenCalls.at(-1)?.body?.url ?? 'x').split('/').pop() });
+        }
         if (req.url?.startsWith('/api/v1/streams/st_pepe/transcript')) return json(res, 200, listenTranscripts);
         if (req.url === '/api/v1/streams/st_pepe') return json(res, 200, { state: 'live', finals: 3, metrics: { bytes: 2048 } });
         json(res, 200, { ok: true });
@@ -312,6 +315,7 @@ describe('Canales E2E (Listen y Agents falsos)', () => {
     const batchId = res.body.browsers.batch_id;
     const batch = (await api('GET', `/api/v1/batches/${batchId}`)).body;
     assert.equal(batch.target_url, 'https://kick.com/canal');
+    assert.match(batch.name, /^canal · \d{2}\/\d{2}\/\d{4} · [0-9A-F]{4,}$/, 'el lote lleva el nombre del canal');
     assert.equal(batch.swarm, null, 'la escucha la lleva el canal, no el lote');
     await waitFor(async () => (await api('GET', `/api/v1/channels/${ch.id}`)).body.browsers?.open === 1, 15_000);
 
@@ -328,6 +332,86 @@ describe('Canales E2E (Listen y Agents falsos)', () => {
     await api('POST', `/api/v1/channels/${ch2.id}/stop`, {});
   });
 
+  test('los lotes se nombran «canal · fecha · código» y el canal aporta la URL', async () => {
+    const p = (await api('POST', '/api/v1/profiles', { name: 'Lotero', persona_config: 'Bot - Lotero' })).body;
+    await waitFor(async () => (await api('GET', `/api/v1/profiles/${p.id}`)).body.donut_id);
+    const ch = (await api('POST', '/api/v1/channels', { url: 'https://kick.com/mi-canal', name: 'Mi Canal' })).body;
+    const create = (extra: object) => api('POST', '/api/v1/batches', { filter: { ids: [p.id] }, start: false, ...extra });
+    const NAME = /^(.+) · (\d{2}\/\d{2}\/\d{4}) · ([0-9A-F]{4,})$/;
+    const today = new Date();
+    const dd = `${String(today.getDate()).padStart(2, '0')}/${String(today.getMonth() + 1).padStart(2, '0')}/${today.getFullYear()}`;
+
+    // por id de canal: nombre del canal + fecha de hoy + código, y la URL del canal
+    const a = (await create({ channel_id: ch.id })).body;
+    const m = NAME.exec(a.name);
+    assert.ok(m, a.name);
+    assert.equal(m![1], 'Mi Canal');
+    assert.equal(m![2], dd);
+    assert.equal(a.target_url, 'https://kick.com/mi-canal');
+
+    // otro lote del mismo canal: distinto código
+    const b = (await create({ channel_id: ch.id })).body;
+    assert.notEqual(b.name, a.name);
+    assert.equal(NAME.exec(b.name)![1], 'Mi Canal');
+
+    // solo con la URL de un canal guardado (incluso con otra forma de escribirla) también lo reconoce
+    const c = (await create({ target_url: 'https://KICK.com/mi-canal/' })).body;
+    assert.equal(NAME.exec(c.name)![1], 'Mi Canal');
+
+    // URL que no es de ningún canal: «Lote · …»; sin URL tampoco hay canal
+    const d = (await create({ target_url: 'https://example.com/otra' })).body;
+    assert.equal(NAME.exec(d.name)![1], 'Lote');
+    assert.equal(NAME.exec((await create({})).body.name)![1], 'Lote');
+
+    // un nombre explícito (API) se respeta; un canal que no existe da 404
+    assert.equal((await create({ channel_id: ch.id, name: 'A mano' })).body.name, 'A mano');
+    assert.equal((await create({ channel_id: 'no-existe' })).status, 404);
+  });
+
+  test('contexto y frecuencia del canal llegan a Agents y se actualizan en caliente', async () => {
+    const p1 = (await api('POST', '/api/v1/profiles', { name: 'Ana', persona_config: 'Bot - Ana, comenta con calma.' })).body;
+    const p2 = (await api('POST', '/api/v1/profiles', { name: 'Beto', persona_config: 'Bot - Beto, bromea.' })).body;
+
+    // validaciones
+    assert.equal((await api('POST', '/api/v1/channels', { url: 'https://twitch.tv/uno', context: 'x'.repeat(4001) })).status, 400);
+    assert.equal((await api('POST', '/api/v1/channels', { url: 'https://twitch.tv/uno', frequency: 'siempre' })).status, 400);
+
+    const uno = (await api('POST', '/api/v1/channels', { url: 'https://twitch.tv/uno', context: '  Lo lleva Pepe, habla de fútbol.  ' })).body;
+    assert.equal(uno.context, 'Lo lleva Pepe, habla de fútbol.', 'se recorta');
+    assert.equal(uno.frequency, 'normal', 'por defecto, normal');
+    const dos = (await api('POST', '/api/v1/channels', { url: 'https://twitch.tv/dos', frequency: 'alta' })).body;
+    assert.equal(dos.context, '');
+
+    await api('POST', `/api/v1/channels/${uno.id}/listen`, { profile_ids: [p1.id, p2.id] });
+    await waitFor(() => synced?.channels?.st_uno);
+    assert.deepEqual(synced.channels.st_uno, { name: 'uno', context: 'Lo lleva Pepe, habla de fútbol.' });
+    const normal = synced.personas.find((p: any) => p.id === p1.id);
+    assert.deepEqual([normal.participation_rate, normal.cooldown_min_s, normal.cooldown_max_s], [8, 360, 900]);
+
+    // Ana escucha además un canal "alta": manda el más tranquilo (normal); Beto, solo en uno, igual
+    await api('POST', `/api/v1/channels/${dos.id}/listen`, { profile_ids: [p1.id] });
+    await waitFor(() => synced?.channels?.st_dos);
+    assert.deepEqual(synced.personas.find((p: any) => p.id === p1.id).streams.sort(), ['st_dos', 'st_uno']);
+    assert.equal(synced.personas.find((p: any) => p.id === p1.id).cooldown_min_s, 360, 'varios canales: gana el más tranquilo');
+
+    // editar contexto y frecuencia mientras escucha → se reenvía a Agents sin reiniciar nada
+    synced = null;
+    const patched = await api('PATCH', `/api/v1/channels/${uno.id}`, { context: 'Ahora lo lleva Lola.', frequency: 'baja' });
+    assert.equal(patched.status, 200);
+    assert.equal(patched.body.frequency, 'baja');
+    await waitFor(() => synced?.channels?.st_uno?.context === 'Ahora lo lleva Lola.');
+    assert.equal(synced.personas.find((p: any) => p.id === p2.id).cooldown_min_s, 900, 'Beto pasa a frecuencia baja');
+    assert.equal(synced.personas.find((p: any) => p.id === p1.id).cooldown_min_s, 900, 'y Ana sigue la más tranquila de sus canales');
+
+    // vaciar el contexto también se propaga
+    await api('PATCH', `/api/v1/channels/${uno.id}`, { context: '' });
+    await waitFor(() => synced?.channels?.st_uno?.context === '');
+
+    for (const c of [uno, dos]) await api('POST', `/api/v1/channels/${c.id}/stop`, {});
+    await waitFor(() => synced?.personas?.length === 0);
+    assert.deepEqual(synced.channels, {});
+  });
+
   test('lotes con escucha quedan registrados como canal', async () => {
     await api('POST', '/api/v1/profiles', { name: 'Oyente', tags: ['radio'], persona_config: 'Bot - Oyente' });
     const batch = await api('POST', '/api/v1/batches', {
@@ -340,6 +424,15 @@ describe('Canales E2E (Listen y Agents falsos)', () => {
     const radio = chans.find((c) => c.url === 'https://radio.example.com/live.mp3');
     assert.ok(radio);
     assert.equal(radio.platform, 'stream');
+
+    // "Detener escucha" en el canal también para la escucha del lote antiguo: si no, el stream seguiría transcribiéndose
+    const before = (await api('GET', `/api/v1/batches/${batch.body.id}`)).body;
+    assert.equal(before.swarm.status, 'active');
+    const deletesBefore = listenCalls.filter((c) => c.method === 'DELETE').length;
+    await api('POST', `/api/v1/channels/${radio.id}/stop`, {});
+    const after = (await api('GET', `/api/v1/batches/${batch.body.id}`)).body;
+    assert.equal(after.swarm.status, 'stopped');
+    assert.ok(listenCalls.filter((c) => c.method === 'DELETE').length > deletesBefore, 'Listen recibe la orden de parar el stream');
     await api('POST', `/api/v1/batches/${batch.body.id}/stop-all`, {});
   });
 });
