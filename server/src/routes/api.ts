@@ -5,6 +5,7 @@ import type { Hub } from '../app.ts';
 import { parseFilter, resolveFilter } from '../filter/filter.ts';
 import { gatewayUrls } from '../gateway/cdp.ts';
 import { HubError, notFound } from '../lib/util.ts';
+import { BroadcastListQuery, ChannelCreateInput, ChannelUpdateInput, LogListQuery } from '../services/channels.ts';
 import { BatchCreateInput, LaunchInput } from '../services/launcher.ts';
 import {
   ProfileBulkInput,
@@ -25,7 +26,7 @@ const ListQuery = z.object({
 });
 
 export function registerRoutes(app: FastifyInstance, hub: Hub) {
-  const { profiles, tags, sessions, launcher, settings, reconciler, engine, monitor, events, swarm, db } = hub;
+  const { profiles, tags, sessions, launcher, settings, reconciler, engine, monitor, events, swarm, channels, db } = hub;
   const tokenRequired = hub.cfg.hubToken !== null;
 
   const sessionDto = (s: SessionRow & { profile_name?: string; tags?: string[] }, req: FastifyRequest) => ({
@@ -155,8 +156,7 @@ export function registerRoutes(app: FastifyInstance, hub: Hub) {
   app.get('/api/v1/profiles/:id/logs', async (req) => {
     const { id } = IdParams.parse(req.params);
     profiles.get(id);
-    const { limit } = z.object({ limit: z.coerce.number().int().min(1).max(500).optional() }).parse(req.query);
-    return swarm.listLogs(id, limit ?? 100);
+    return channels.listProfileLogs(id, LogListQuery.parse(req.query));
   });
   app.delete('/api/v1/profiles/:id/logs', async (req, reply) => {
     const { id } = IdParams.parse(req.params);
@@ -166,6 +166,51 @@ export function registerRoutes(app: FastifyInstance, hub: Hub) {
   });
 
   app.get('/api/v1/swarm/status', async () => swarm.status());
+
+  // ----- canales --------------------------------------------------------------
+  const channelDto = async (id: string) => {
+    const c = channels.row(id);
+    return { ...channels.dto(c), listen: await swarm.channelLive(c) };
+  };
+  app.get('/api/v1/channels', async () => Promise.all(channels.rows().map((c) => channelDto(c.id))));
+  app.post('/api/v1/channels', async (req, reply) => {
+    const c = channels.create(ChannelCreateInput.parse(req.body));
+    return reply.code(201).send(await channelDto(c.id));
+  });
+  app.get('/api/v1/channels/:id', async (req) => channelDto(IdParams.parse(req.params).id));
+  app.patch('/api/v1/channels/:id', async (req) => {
+    const { id } = IdParams.parse(req.params);
+    channels.update(id, ChannelUpdateInput.parse(req.body));
+    return channelDto(id);
+  });
+  app.delete('/api/v1/channels/:id', async (req, reply) => {
+    channels.delete(IdParams.parse(req.params).id);
+    return reply.code(204).send();
+  });
+  app.put('/api/v1/channels/:id/profiles', async (req) => {
+    const { id } = IdParams.parse(req.params);
+    const { profile_ids } = z.strictObject({ profile_ids: z.array(z.string()).max(500) }).parse(req.body);
+    await swarm.setChannelProfiles(id, profile_ids);
+    return channelDto(id);
+  });
+  app.post('/api/v1/channels/:id/listen', async (req) => {
+    const { id } = IdParams.parse(req.params);
+    const body = z.strictObject({ profile_ids: z.array(z.string()).max(500).optional() }).parse(req.body ?? {});
+    await swarm.startChannel(id, body.profile_ids);
+    return channelDto(id);
+  });
+  app.post('/api/v1/channels/:id/stop', async (req) => {
+    const { id } = IdParams.parse(req.params);
+    await swarm.stopChannel(id);
+    return channelDto(id);
+  });
+  app.get('/api/v1/channels/:id/broadcasts', async (req) =>
+    channels.listBroadcasts(IdParams.parse(req.params).id, BroadcastListQuery.parse(req.query)),
+  );
+  app.get('/api/v1/channels/:id/broadcasts/:bid', async (req) => {
+    const { id, bid } = z.object({ id: z.string(), bid: z.string() }).parse(req.params);
+    return channels.timeline(id, bid);
+  });
 
   // ----- tags -----------------------------------------------------------------
   app.get('/api/v1/tags', async () => tags.list());

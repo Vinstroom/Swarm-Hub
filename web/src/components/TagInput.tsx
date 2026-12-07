@@ -22,7 +22,7 @@ export function TagInput({ value, onChange, placeholder }: { value: string[]; on
   return (
     <div
       className={cx(
-        'flex min-h-8 flex-wrap items-center gap-1 rounded-md border border-zinc-700 bg-zinc-900 px-1.5 py-1 focus-within:border-emerald-500',
+        'flex min-h-8 flex-wrap items-center gap-1 rounded-md border border-line-strong bg-surface px-1.5 py-1 focus-within:border-accent',
       )}
     >
       {value.map((t) => (
@@ -46,7 +46,7 @@ export function TagInput({ value, onChange, placeholder }: { value: string[]; on
           }
         }}
         onBlur={() => commit(draft)}
-        className="min-w-24 flex-1 bg-transparent px-1 font-mono text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
+        className="min-w-24 flex-1 bg-transparent px-1 font-mono text-xs text-fg placeholder:text-fg-subtle focus:outline-none"
       />
       <datalist id={listId}>
         {tags.map((t) => (

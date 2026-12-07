@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, getHubToken, setHubToken, type EngineHealth, type Settings } from '../lib/api.ts';
-import { Badge, Button, ErrorBox, Field, Input } from '../components/ui.tsx';
+import { api, getHubToken, setHubToken, type EngineHealth, type Settings, type SwarmStatus } from '../lib/api.ts';
+import { Button, Card, ErrorBox, Field, Input, PageHeader, Status } from '../components/ui.tsx';
 
 export function SettingsPage() {
   const qc = useQueryClient();
   const settings = useQuery({ queryKey: ['settings'], queryFn: () => api.get<Settings>('/settings') });
+  const swarm = useQuery({ queryKey: ['swarm-status'], queryFn: () => api.get<SwarmStatus>('/swarm/status'), refetchInterval: 10_000 });
   const [url, setUrl] = useState('');
   const [token, setToken] = useState('');
   const [maxInstances, setMaxInstances] = useState(20);
@@ -34,70 +35,116 @@ export function SettingsPage() {
   const reconcile = useMutation({ mutationFn: () => api.post<{ result: unknown }>('/engine/reconcile') });
 
   const s = settings.data;
-  return (
-    <div className="grid max-w-2xl gap-6">
-      <section className="rounded-xl border border-zinc-800 bg-zinc-900/50 p-5">
-        <h2 className="mb-1 text-sm font-semibold text-zinc-100">Conexión con Donut Browser</h2>
-        <p className="mb-4 text-xs text-zinc-500">
-          Activa la API local en Donut (Ajustes → API) y copia el token. Donut usa por defecto <code>http://127.0.0.1:10108</code>.
-        </p>
-        <div className="grid gap-3">
-          <Field label="URL de la API" hint={s?.donut_url_from_env ? 'Definida en .env (DONUT_URL)' : undefined}>
-            <Input value={url} disabled={s?.donut_url_from_env} onChange={(e) => setUrl(e.target.value)} />
-          </Field>
-          <Field
-            label="Token"
-            hint={s?.donut_token_from_env ? 'Definido en .env (DONUT_TOKEN)' : s?.donut_token_set ? 'Configurado. Déjalo vacío para mantenerlo.' : 'Sin configurar'}
-          >
-            <Input type="password" value={token} disabled={s?.donut_token_from_env} onChange={(e) => setToken(e.target.value)} placeholder="••••••••" />
-          </Field>
-          <Field label="Límite global de instancias abiertas" hint="Tope duro para todos los lotes y lanzamientos individuales.">
-            <Input type="number" min={1} max={500} value={maxInstances} onChange={(e) => setMaxInstances(Number(e.target.value))} />
-          </Field>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button variant="primary" onClick={() => save.mutate()} disabled={save.isPending}>
-              Guardar
-            </Button>
-            <Button onClick={() => test.mutate()} disabled={test.isPending}>
-              Probar conexión
-            </Button>
-            <Button onClick={() => reconcile.mutate()} disabled={reconcile.isPending}>
-              Sincronizar ahora
-            </Button>
-            {test.data &&
-              (test.data.ok ? (
-                <Badge tone="green">OK · {test.data.profileCount} perfiles en Donut</Badge>
-              ) : (
-                <Badge tone="red" title={test.data.message}>
-                  {test.data.reason}
-                </Badge>
-              ))}
-          </div>
-          {test.data && !test.data.ok && <p className="text-xs text-red-400">{test.data.message}</p>}
-          {reconcile.data && <pre className="rounded bg-zinc-950 p-2 font-mono text-[11px] text-zinc-400">{JSON.stringify(reconcile.data.result)}</pre>}
-          <ErrorBox error={save.error ?? test.error ?? reconcile.error} />
-        </div>
-      </section>
+  const sw = swarm.data;
 
-      <section className="rounded-xl border border-zinc-800 bg-zinc-900/50 p-5">
-        <h2 className="mb-1 text-sm font-semibold text-zinc-100">Token del Hub</h2>
-        <p className="mb-4 text-xs text-zinc-500">
-          {s?.hub_token_required
-            ? 'El Hub exige token (HUB_TOKEN). Introdúcelo para que esta interfaz pueda hablar con la API.'
-            : 'El Hub escucha solo en 127.0.0.1 sin token. Define HUB_TOKEN en .env si necesitas acceso desde contenedores u otra interfaz.'}
-        </p>
-        <div className="flex gap-2">
-          <Input type="password" value={hubToken} onChange={(e) => setHubTokenState(e.target.value)} placeholder="HUB_TOKEN" />
-          <Button
-            onClick={() => {
-              setHubToken(hubToken || null);
-              window.location.reload();
-            }}
-          >
-            Guardar en este navegador
-          </Button>
-        </div>
-      </section>
-    </div>
+  return (
+    <>
+      <PageHeader title="Ajustes" description="Conexiones con Donut y con los servicios de transcripción e IA." />
+      <div className="grid max-w-3xl gap-6">
+        <Card
+          title="Donut Browser"
+          description={
+            <>
+              Activa la API local en Donut (Ajustes → API) y copia el token. Por defecto escucha en <code className="text-fg">http://127.0.0.1:10108</code>.
+            </>
+          }
+        >
+          <div className="grid gap-4">
+            <Field label="URL de la API" hint={s?.donut_url_from_env ? 'Definida en .env (DONUT_URL).' : undefined}>
+              <Input value={url} disabled={s?.donut_url_from_env} onChange={(e) => setUrl(e.target.value)} />
+            </Field>
+            <Field
+              label="Token"
+              hint={s?.donut_token_from_env ? 'Definido en .env (DONUT_TOKEN).' : s?.donut_token_set ? 'Configurado. Déjalo vacío para mantenerlo.' : 'Sin configurar.'}
+            >
+              <Input type="password" value={token} disabled={s?.donut_token_from_env} onChange={(e) => setToken(e.target.value)} placeholder="••••••••" />
+            </Field>
+            <Field label="Máximo de navegadores abiertos a la vez" hint="Límite para todos los lotes y aperturas individuales.">
+              <Input type="number" min={1} max={500} value={maxInstances} onChange={(e) => setMaxInstances(Number(e.target.value))} className="w-32" />
+            </Field>
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <Button variant="primary" onClick={() => save.mutate()} disabled={save.isPending}>
+                Guardar
+              </Button>
+              <Button onClick={() => test.mutate()} disabled={test.isPending}>
+                Probar conexión
+              </Button>
+              <Button variant="ghost" onClick={() => reconcile.mutate()} disabled={reconcile.isPending}>
+                Sincronizar perfiles ahora
+              </Button>
+              {test.data &&
+                (test.data.ok ? (
+                  <Status tone="ok">Conectado · {test.data.profileCount} perfiles</Status>
+                ) : (
+                  <Status tone="danger" title={test.data.message}>
+                    {test.data.message}
+                  </Status>
+                ))}
+              {reconcile.isSuccess && <Status tone="ok">Sincronizado</Status>}
+            </div>
+            <ErrorBox error={save.error ?? test.error ?? reconcile.error} />
+          </div>
+        </Card>
+
+        <Card
+          title="Transcripción e IA"
+          description={
+            <>
+              Swarm Listen transcribe los canales y Swarm Agents genera los mensajes. Se configuran con <code className="text-fg">HUB_LISTEN_URL</code> y{' '}
+              <code className="text-fg">HUB_AGENTS_URL</code> en <code className="text-fg">.env</code>.
+            </>
+          }
+        >
+          <dl className="grid gap-3 text-sm">
+            {(
+              [
+                ['Swarm Listen', 'Transcripción en vivo', sw?.listen],
+                ['Swarm Agents', 'Mensajes de la IA', sw?.agents],
+              ] as const
+            ).map(([name, role, st]) => (
+              <div key={name} className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                <dt className="w-40">
+                  <div className="font-medium text-fg">{name}</div>
+                  <div className="text-xs text-fg-subtle">{role}</div>
+                </dt>
+                <dd className="flex min-w-0 flex-1 items-center justify-between gap-3">
+                  {st?.url ? <code className="truncate text-xs text-fg-muted">{st.url}</code> : <span className="text-xs text-fg-subtle">Sin URL</span>}
+                  {!st ? (
+                    <Status>Comprobando…</Status>
+                  ) : !st.configured ? (
+                    <Status>Desactivado</Status>
+                  ) : st.ok ? (
+                    <Status tone="ok">Funcionando</Status>
+                  ) : (
+                    <Status tone="danger">No responde</Status>
+                  )}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </Card>
+
+        <Card
+          title="Token del Hub"
+          description={
+            s?.hub_token_required
+              ? 'El Hub exige token (HUB_TOKEN). Introdúcelo para que esta interfaz pueda hablar con la API.'
+              : 'El Hub solo acepta conexiones desde este equipo y no necesita token. Define HUB_TOKEN en .env si necesitas acceso desde contenedores u otra interfaz.'
+          }
+        >
+          <div className="flex gap-2">
+            <Input type="password" value={hubToken} onChange={(e) => setHubTokenState(e.target.value)} placeholder="HUB_TOKEN" aria-label="Token del Hub" />
+            <Button
+              onClick={() => {
+                setHubToken(hubToken || null);
+                window.location.reload();
+              }}
+            >
+              Guardar en este navegador
+            </Button>
+          </div>
+        </Card>
+      </div>
+    </>
   );
 }

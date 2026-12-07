@@ -1,39 +1,80 @@
-import { useEffect, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { Check, Copy, Ellipsis, X, type LucideIcon } from 'lucide-react';
 
 export function cx(...parts: (string | false | null | undefined)[]) {
   return parts.filter(Boolean).join(' ');
 }
 
+// ---------------------------------------------------------------------------
+// Botones
+// ---------------------------------------------------------------------------
+
 type Variant = 'primary' | 'secondary' | 'ghost' | 'danger';
+
+const focusRing = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent';
 
 export function Button({
   variant = 'secondary',
   size = 'md',
+  icon: Icon,
   className,
+  children,
   ...props
-}: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; size?: 'sm' | 'md' }) {
+}: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; size?: 'sm' | 'md'; icon?: LucideIcon }) {
   return (
     <button
+      type="button"
       {...props}
       className={cx(
-        'inline-flex items-center justify-center gap-1.5 rounded-md font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40',
-        'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-emerald-400',
-        size === 'sm' ? 'h-7 px-2 text-xs' : 'h-8 px-3 text-sm',
-        variant === 'primary' && 'bg-emerald-600 text-white hover:bg-emerald-500',
-        variant === 'secondary' && 'border border-zinc-700 bg-zinc-800/60 text-zinc-200 hover:bg-zinc-700/70',
-        variant === 'ghost' && 'text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100',
-        variant === 'danger' && 'border border-red-900/60 bg-red-950/40 text-red-300 hover:bg-red-900/50',
+        'inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md font-medium whitespace-nowrap transition-colors',
+        'disabled:cursor-not-allowed disabled:opacity-40',
+        focusRing,
+        size === 'sm' ? 'h-7 px-2.5 text-xs' : 'h-9 px-3.5 text-sm',
+        variant === 'primary' && 'bg-accent text-accent-fg hover:bg-accent-hover',
+        variant === 'secondary' && 'border border-line-strong bg-raised text-fg hover:bg-hover',
+        variant === 'ghost' && 'text-fg-muted hover:bg-raised hover:text-fg',
+        variant === 'danger' && 'border border-danger/30 bg-danger-soft text-danger hover:bg-danger/20',
         className,
       )}
-    />
+    >
+      {Icon && <Icon className={size === 'sm' ? 'h-3.5 w-3.5' : 'h-4 w-4'} aria-hidden />}
+      {children}
+    </button>
   );
 }
 
+export function IconButton({
+  icon: Icon,
+  label,
+  className,
+  ...props
+}: ButtonHTMLAttributes<HTMLButtonElement> & { icon: LucideIcon; label: string }) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      {...props}
+      className={cx(
+        'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-raised hover:text-fg disabled:opacity-40',
+        focusRing,
+        className,
+      )}
+    >
+      <Icon className="h-4 w-4" aria-hidden />
+    </button>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Formularios
+// ---------------------------------------------------------------------------
+
 const inputBase =
-  'w-full rounded-md border border-zinc-700 bg-zinc-900 px-2.5 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-emerald-500 focus:outline-none disabled:opacity-50';
+  'w-full rounded-md border border-line-strong bg-raised px-3 text-sm text-fg placeholder:text-fg-subtle focus:border-accent focus:outline-none disabled:opacity-50';
 
 export function Input(props: React.InputHTMLAttributes<HTMLInputElement>) {
-  return <input {...props} className={cx(inputBase, 'h-8', props.className)} />;
+  return <input {...props} className={cx(inputBase, 'h-9', props.className)} />;
 }
 
 export function Textarea(props: React.TextareaHTMLAttributes<HTMLTextAreaElement>) {
@@ -41,45 +82,121 @@ export function Textarea(props: React.TextareaHTMLAttributes<HTMLTextAreaElement
 }
 
 export function Select(props: React.SelectHTMLAttributes<HTMLSelectElement>) {
-  return <select {...props} className={cx(inputBase, 'h-8', props.className)} />;
+  return <select {...props} className={cx(inputBase, 'h-9', props.className)} />;
 }
 
-export function Field({ label, hint, error, children, className }: { label: string; hint?: ReactNode; error?: string | null; children: ReactNode; className?: string }) {
+export function Field({
+  label,
+  hint,
+  error,
+  children,
+  className,
+}: {
+  label: string;
+  hint?: ReactNode;
+  error?: string | null;
+  children: ReactNode;
+  className?: string;
+}) {
   return (
-    <label className={cx('flex flex-col gap-1', className)}>
-      <span className="text-xs font-medium text-zinc-400">{label}</span>
+    <label className={cx('flex flex-col gap-1.5', className)}>
+      <span className="text-sm font-medium text-fg">{label}</span>
       {children}
-      {error ? <span className="text-xs text-red-400">{error}</span> : hint ? <span className="text-xs text-zinc-500">{hint}</span> : null}
+      {error ? <span className="text-xs text-danger">{error}</span> : hint ? <span className="text-xs text-fg-subtle">{hint}</span> : null}
     </label>
   );
 }
 
 export function Checkbox({ label, checked, onChange, hint }: { label: string; checked: boolean; onChange: (v: boolean) => void; hint?: string }) {
   return (
-    <label className="flex cursor-pointer items-start gap-2 text-sm">
-      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="mt-0.5 accent-emerald-500" />
+    <label className="flex cursor-pointer items-start gap-2.5 text-sm text-fg">
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="mt-0.5 h-4 w-4 accent-accent" />
       <span>
         {label}
-        {hint && <span className="block text-xs text-zinc-500">{hint}</span>}
+        {hint && <span className="mt-0.5 block text-xs text-fg-subtle">{hint}</span>}
       </span>
     </label>
   );
 }
 
-type Tone = 'neutral' | 'green' | 'amber' | 'red' | 'blue' | 'violet';
+/** Control segmentado (2–4 opciones). */
+export function Segmented<T extends string>({
+  value,
+  onChange,
+  options,
+}: {
+  value: T;
+  onChange: (v: T) => void;
+  options: { value: T; label: string }[];
+}) {
+  return (
+    <div className="inline-flex rounded-md border border-line bg-canvas p-0.5">
+      {options.map((o) => (
+        <button
+          key={o.value}
+          type="button"
+          onClick={() => onChange(o.value)}
+          className={cx(
+            'rounded px-2.5 py-1 text-xs font-medium transition-colors',
+            value === o.value ? 'bg-raised text-fg' : 'text-fg-subtle hover:text-fg',
+          )}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Estado
+// ---------------------------------------------------------------------------
+
+export type Tone = 'neutral' | 'ok' | 'warn' | 'danger' | 'accent' | 'live';
+
+const TONE_TEXT: Record<Tone, string> = {
+  neutral: 'text-fg-muted',
+  ok: 'text-ok',
+  warn: 'text-warn',
+  danger: 'text-danger',
+  accent: 'text-accent',
+  live: 'text-live',
+};
+const TONE_DOT: Record<Tone, string> = {
+  neutral: 'bg-fg-subtle',
+  ok: 'bg-ok',
+  warn: 'bg-warn',
+  danger: 'bg-danger',
+  accent: 'bg-accent',
+  live: 'bg-live',
+};
+
+export function StatusDot({ tone = 'neutral', pulse }: { tone?: Tone; pulse?: boolean }) {
+  return <span className={cx('inline-block h-2 w-2 shrink-0 rounded-full', TONE_DOT[tone], pulse && 'animate-live')} aria-hidden />;
+}
+
+/** Estado como punto + texto. Preferir esto a pastillas de color. */
+export function Status({ tone = 'neutral', pulse, children, title }: { tone?: Tone; pulse?: boolean; children: ReactNode; title?: string }) {
+  return (
+    <span className={cx('inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap', TONE_TEXT[tone])} title={title}>
+      <StatusDot tone={tone} pulse={pulse} />
+      {children}
+    </span>
+  );
+}
 
 export function Badge({ tone = 'neutral', children, title }: { tone?: Tone; children: ReactNode; title?: string }) {
   return (
     <span
       title={title}
       className={cx(
-        'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium whitespace-nowrap',
-        tone === 'neutral' && 'bg-zinc-800 text-zinc-300',
-        tone === 'green' && 'bg-emerald-950 text-emerald-300 ring-1 ring-emerald-800/60',
-        tone === 'amber' && 'bg-amber-950 text-amber-300 ring-1 ring-amber-800/60',
-        tone === 'red' && 'bg-red-950 text-red-300 ring-1 ring-red-800/60',
-        tone === 'blue' && 'bg-sky-950 text-sky-300 ring-1 ring-sky-800/60',
-        tone === 'violet' && 'bg-violet-950 text-violet-300 ring-1 ring-violet-800/60',
+        'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-medium whitespace-nowrap',
+        tone === 'neutral' && 'bg-raised text-fg-muted',
+        tone === 'ok' && 'bg-ok-soft text-ok',
+        tone === 'warn' && 'bg-warn-soft text-warn',
+        tone === 'danger' && 'bg-danger-soft text-danger',
+        tone === 'accent' && 'bg-accent-soft text-accent',
+        tone === 'live' && 'bg-danger-soft text-live',
       )}
     >
       {children}
@@ -87,16 +204,26 @@ export function Badge({ tone = 'neutral', children, title }: { tone?: Tone; chil
   );
 }
 
-export function TagChip({ name, color, onClick, onRemove }: { name: string; color?: string | null; onClick?: (e: React.MouseEvent) => void; onRemove?: () => void }) {
+export function TagChip({
+  name,
+  color,
+  onClick,
+  onRemove,
+}: {
+  name: string;
+  color?: string | null;
+  onClick?: (e: React.MouseEvent) => void;
+  onRemove?: () => void;
+}) {
   return (
     <span
       onClick={onClick}
       className={cx(
-        'inline-flex items-center gap-1 rounded-full border border-zinc-700 bg-zinc-800/70 px-2 py-0.5 font-mono text-[11px] text-zinc-300',
-        onClick && 'cursor-pointer hover:border-zinc-500',
+        'inline-flex items-center gap-1.5 rounded border border-line bg-raised px-1.5 py-0.5 text-xs text-fg-muted',
+        onClick && 'cursor-pointer hover:border-line-strong hover:text-fg',
       )}
     >
-      <span className="h-1.5 w-1.5 rounded-full" style={{ background: color ?? '#71717a' }} />
+      {color && <span className="h-1.5 w-1.5 rounded-full" style={{ background: color }} />}
       {name}
       {onRemove && (
         <button
@@ -106,47 +233,183 @@ export function TagChip({ name, color, onClick, onRemove }: { name: string; colo
             e.stopPropagation();
             onRemove();
           }}
-          className="ml-0.5 text-zinc-500 hover:text-zinc-200"
+          className="-mr-0.5 text-fg-subtle hover:text-fg"
         >
-          ×
+          <X className="h-3 w-3" />
         </button>
       )}
     </span>
   );
 }
 
-export function Modal({ title, onClose, children, footer, wide }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
+export function ErrorBox({ error }: { error: unknown }) {
+  if (!error) return null;
+  return (
+    <div role="alert" className="rounded-md border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger">
+      {error instanceof Error ? error.message : String(error)}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Estructura
+// ---------------------------------------------------------------------------
+
+export function PageHeader({ title, description, actions }: { title: string; description?: ReactNode; actions?: ReactNode }) {
+  return (
+    <header className="mb-6 flex flex-wrap items-end justify-between gap-4">
+      <div className="min-w-0">
+        <h1 className="text-xl font-semibold tracking-tight text-fg">{title}</h1>
+        {description && <p className="mt-1 max-w-2xl text-sm text-fg-muted">{description}</p>}
+      </div>
+      {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+    </header>
+  );
+}
+
+export function Card({
+  title,
+  description,
+  actions,
+  children,
+  className,
+}: {
+  title?: string;
+  description?: ReactNode;
+  actions?: ReactNode;
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <section className={cx('rounded-lg border border-line bg-surface', className)}>
+      {(title || actions) && (
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line px-5 py-4">
+          <div>
+            {title && <h2 className="text-base font-semibold text-fg">{title}</h2>}
+            {description && <p className="mt-1 text-sm text-fg-muted">{description}</p>}
+          </div>
+          {actions}
+        </div>
+      )}
+      <div className="p-5">{children}</div>
+    </section>
+  );
+}
+
+export function Empty({
+  icon: Icon,
+  title,
+  children,
+  action,
+}: {
+  icon?: LucideIcon;
+  title?: string;
+  children?: ReactNode;
+  action?: ReactNode;
+}) {
+  return (
+    <div className="flex flex-col items-center rounded-lg border border-dashed border-line px-6 py-14 text-center">
+      {Icon && (
+        <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-raised text-fg-muted">
+          <Icon className="h-5 w-5" aria-hidden />
+        </div>
+      )}
+      {title && <p className="text-base font-medium text-fg">{title}</p>}
+      {children && <div className="mt-1 max-w-md text-sm text-fg-muted">{children}</div>}
+      {action && <div className="mt-5">{action}</div>}
+    </div>
+  );
+}
+
+export function Modal({
+  title,
+  onClose,
+  children,
+  footer,
+  wide,
+}: {
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+  footer?: ReactNode;
+  wide?: boolean;
+}) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/60 p-4 pt-[6vh] backdrop-blur-sm" onMouseDown={onClose}>
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/70 p-4 pt-[8vh]" onMouseDown={onClose}>
       <div
         role="dialog"
+        aria-modal="true"
         aria-label={title}
         onMouseDown={(e) => e.stopPropagation()}
-        className={cx('w-full rounded-xl border border-zinc-800 bg-zinc-900 shadow-2xl', wide ? 'max-w-3xl' : 'max-w-lg')}
+        className={cx('w-full rounded-xl border border-line bg-surface shadow-2xl shadow-black/50', wide ? 'max-w-3xl' : 'max-w-md')}
       >
-        <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-3">
-          <h2 className="text-sm font-semibold text-zinc-100">{title}</h2>
-          <Button variant="ghost" size="sm" onClick={onClose} aria-label="Cerrar">
-            ✕
-          </Button>
+        <div className="flex items-center justify-between gap-4 px-5 pt-4 pb-2">
+          <h2 className="text-base font-semibold text-fg">{title}</h2>
+          <IconButton icon={X} label="Cerrar" onClick={onClose} className="-mr-2" />
         </div>
-        <div className="px-5 py-4">{children}</div>
-        {footer && <div className="flex justify-end gap-2 border-t border-zinc-800 px-5 py-3">{footer}</div>}
+        <div className="px-5 pt-2 pb-5">{children}</div>
+        {footer && <div className="flex justify-end gap-2 border-t border-line px-5 py-3">{footer}</div>}
       </div>
     </div>
   );
 }
 
-export function ErrorBox({ error }: { error: unknown }) {
-  if (!error) return null;
+export interface MenuItem {
+  label: string;
+  icon?: LucideIcon;
+  onSelect: () => void;
+  danger?: boolean;
+  disabled?: boolean;
+}
+
+/** Menú de acciones secundarias ("⋯"). */
+export function Menu({ items, label = 'Más acciones' }: { items: MenuItem[]; label?: string }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
   return (
-    <div className="rounded-md border border-red-900/60 bg-red-950/40 px-3 py-2 text-sm text-red-300">
-      {error instanceof Error ? error.message : String(error)}
+    <div ref={ref} className="relative">
+      <IconButton icon={Ellipsis} label={label} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)} />
+      {open && (
+        <div role="menu" className="absolute right-0 z-30 mt-1 min-w-44 rounded-md border border-line bg-raised p-1 shadow-xl shadow-black/40">
+          {items.map((it) => (
+            <button
+              key={it.label}
+              role="menuitem"
+              type="button"
+              disabled={it.disabled}
+              onClick={() => {
+                setOpen(false);
+                it.onSelect();
+              }}
+              className={cx(
+                'flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-sm whitespace-nowrap disabled:opacity-40',
+                it.danger ? 'text-danger hover:bg-danger-soft' : 'text-fg hover:bg-hover',
+              )}
+            >
+              {it.icon && <it.icon className="h-4 w-4 opacity-80" aria-hidden />}
+              {it.label}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -157,20 +420,21 @@ export function CopyButton({ text, label = 'Copiar' }: { text: string; label?: s
     <Button
       size="sm"
       variant="ghost"
+      icon={done ? Check : Copy}
       onClick={async () => {
         await navigator.clipboard.writeText(text);
         setDone(true);
         setTimeout(() => setDone(false), 1200);
       }}
     >
-      {done ? '✓ Copiado' : label}
+      {done ? 'Copiado' : label}
     </Button>
   );
 }
 
-export function Empty({ children }: { children: ReactNode }) {
-  return <div className="rounded-lg border border-dashed border-zinc-800 px-6 py-12 text-center text-sm text-zinc-500">{children}</div>;
-}
+// ---------------------------------------------------------------------------
+// Utilidades
+// ---------------------------------------------------------------------------
 
 export function useDebounced<T>(value: T, ms = 300): T {
   const [v, setV] = useState(value);
@@ -184,8 +448,9 @@ export function useDebounced<T>(value: T, ms = 300): T {
 export function timeAgo(iso: string | null): string {
   if (!iso) return '—';
   const s = Math.round((Date.now() - new Date(iso).getTime()) / 1000);
-  if (s < 60) return `hace ${s}s`;
-  if (s < 3600) return `hace ${Math.round(s / 60)} min`;
+  if (s < 45) return 'hace un momento';
+  if (s < 3600) return `hace ${Math.max(1, Math.round(s / 60))} min`;
   if (s < 86400) return `hace ${Math.round(s / 3600)} h`;
+  if (s < 7 * 86400) return `hace ${Math.round(s / 86400)} d`;
   return new Date(iso).toLocaleDateString();
 }

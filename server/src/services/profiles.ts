@@ -103,7 +103,7 @@ const SELECT_LIST = `
     (SELECT json_object('id', s.id, 'status', s.status, 'cdp_port', s.cdp_port, 'batch_id', s.batch_id,
                         'started_at', s.started_at)
        FROM browser_sessions s WHERE s.profile_id = p.id AND s.status IN ('running','stopping')) AS session_json,
-    (SELECT count(*) FROM profile_bot_logs l WHERE l.profile_id = p.id) AS log_count
+    (SELECT count(*) FROM profile_bot_logs l WHERE l.profile_id = p.id AND l.status = 'emitted') AS log_count
   FROM profiles p`;
 
 function specFromInput(e: z.infer<typeof EngineSpecInput> | undefined): EngineSpec {

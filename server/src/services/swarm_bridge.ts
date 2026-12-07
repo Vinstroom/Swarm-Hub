@@ -3,6 +3,7 @@ import WebSocket from 'ws';
 import { nowIso, type Db } from '../db/db.ts';
 import type { EventBus } from '../lib/events.ts';
 import { errorMessage, HubError, sleep } from '../lib/util.ts';
+import type { ChannelRow, ChannelService } from './channels.ts';
 
 export interface BotLogRow {
   id: string;
@@ -10,10 +11,15 @@ export interface BotLogRow {
   batch_id: string | null;
   stream_id: string | null;
   stream_url: string | null;
+  channel_id: string | null;
+  broadcast_id: string | null;
   text: string;
   trigger_text: string | null;
   delay_ms: number | null;
   model: string | null;
+  status: 'emitted' | 'discarded';
+  reason: string | null;
+  detail: string | null;
   created_at: string;
 }
 
@@ -35,7 +41,14 @@ export interface BatchSwarmStatus extends BatchSwarmRow {
   listen_error?: string | null;
 }
 
-interface AgentOutputMessage {
+export interface ListenLive {
+  state: string | null;
+  bytes: number;
+  finals: number;
+  error: string | null;
+}
+
+interface AgentMessage {
   type?: string;
   id?: string;
   agent_id?: string;
@@ -43,45 +56,84 @@ interface AgentOutputMessage {
   text?: string;
   delay_ms?: number;
   created_at?: string;
-  trigger?: { text?: string };
+  at?: string;
+  reason?: string;
+  similar_to?: string;
+  by?: string;
+  trigger?: string | { text?: string };
   llm?: { model?: string };
 }
+
+interface ListenMessage {
+  type?: string;
+  stream_id?: string;
+  seq?: number;
+  data?: {
+    id?: string;
+    text?: string;
+    lang?: string | null;
+    wall?: { start?: string; end?: string };
+    confidence?: number | null;
+  };
+}
+
+/** Decisiones de Agents que guardamos como "lo pensó pero no lo dijo" (solo las que traen texto). */
+const DISCARD_REASONS = new Set(['duplicate']);
 
 export class SwarmBridge {
   #db: Db;
   #events: EventBus;
+  #channels: ChannelService;
   #listenUrl: string | null;
   #agentsUrl: string | null;
-  #ws: WebSocket | null = null;
+  #sockets = new Set<WebSocket>();
   #abort: AbortController | null = null;
-  #leaseTimer: NodeJS.Timeout | null = null;
+  #timers: NodeJS.Timeout[] = [];
+  #syncChain: Promise<void> = Promise.resolve();
 
-  constructor(db: Db, events: EventBus, opts: { listenUrl: string | null; agentsUrl: string | null }) {
+  constructor(
+    db: Db,
+    events: EventBus,
+    channels: ChannelService,
+    opts: { listenUrl: string | null; agentsUrl: string | null },
+  ) {
     this.#db = db;
     this.#events = events;
+    this.#channels = channels;
     this.#listenUrl = opts.listenUrl ? opts.listenUrl.replace(/\/+$/, '') : null;
     this.#agentsUrl = opts.agentsUrl ? opts.agentsUrl.replace(/\/+$/, '') : null;
   }
 
   start(): void {
-    if (!this.#agentsUrl || this.#abort) return;
+    if (this.#abort) return;
     this.#abort = new AbortController();
-    void this.#wsLoop(this.#abort.signal);
-    this.#leaseTimer = setInterval(() => void this.#renewLeases(), 45_000);
-    this.#leaseTimer.unref();
+    const signal = this.#abort.signal;
+    if (this.#agentsUrl) {
+      void this.#wsLoop(`${this.#agentsUrl.replace(/^http/i, 'ws')}/ws?types=agent.output,agent.decision`, signal, {
+        onOpen: () => void this.#syncActiveAgents().catch(() => {}),
+        onMessage: (raw) => this.#onAgentMessage(raw),
+      });
+    }
+    if (this.#listenUrl) {
+      void this.#wsLoop(`${this.#listenUrl.replace(/^http/i, 'ws')}/ws?types=transcript.final`, signal, {
+        onOpen: () => void this.backfillTranscripts().catch(() => {}),
+        onMessage: (raw) => this.#onListenMessage(raw),
+      });
+    }
+    const lease = setInterval(() => void this.#renewLeases(), 45_000);
+    const sweep = setInterval(() => this.#channels.sweep(), 60_000);
+    lease.unref();
+    sweep.unref();
+    this.#timers.push(lease, sweep);
   }
 
   stop(): void {
     this.#abort?.abort();
     this.#abort = null;
-    if (this.#leaseTimer) {
-      clearInterval(this.#leaseTimer);
-      this.#leaseTimer = null;
-    }
-    if (this.#ws) {
-      this.#ws.close(1000, 'hub shutdown');
-      this.#ws = null;
-    }
+    for (const t of this.#timers) clearInterval(t);
+    this.#timers = [];
+    for (const ws of this.#sockets) ws.close(1000, 'hub shutdown');
+    this.#sockets.clear();
   }
 
   async status() {
@@ -98,17 +150,132 @@ export class SwarmBridge {
     return { listen, agents };
   }
 
-  listLogs(profileId: string, limit = 100): BotLogRow[] {
-    return this.#db
-      .prepare('SELECT * FROM profile_bot_logs WHERE profile_id = ? ORDER BY created_at DESC LIMIT ?')
-      .all(profileId, limit) as unknown as BotLogRow[];
-  }
+  // ----- logs de perfiles ------------------------------------------------------
 
   clearLogs(profileId: string): void {
     this.#db.prepare('DELETE FROM profile_bot_logs WHERE profile_id = ?').run(profileId);
     this.#events.emit({ type: 'profile.log', profileId });
     this.#events.emit({ type: 'profiles.changed', ids: [profileId] });
   }
+
+  // ----- canales -----------------------------------------------------------------
+
+  async #listenStatus(streamId: string): Promise<ListenLive | null> {
+    if (!this.#listenUrl) return null;
+    try {
+      const res = await fetch(`${this.#listenUrl}/api/v1/streams/${encodeURIComponent(streamId)}`, {
+        signal: AbortSignal.timeout(1000),
+      });
+      if (!res.ok) return null;
+      const st = (await res.json()) as { state?: string; finals?: number; status?: { reason?: string | null }; metrics?: { bytes?: number } };
+      return { state: st.state ?? null, bytes: st.metrics?.bytes ?? 0, finals: st.finals ?? 0, error: st.status?.reason ?? null };
+    } catch {
+      return null;
+    }
+  }
+
+  /** Estado en vivo de Listen para un canal que está escuchando (null si no aplica o Listen no responde). */
+  async channelLive(c: ChannelRow): Promise<ListenLive | null> {
+    if (c.listen_state !== 'listening' || !c.stream_id) return null;
+    return this.#listenStatus(c.stream_id);
+  }
+
+  async startChannel(channelId: string, profileIds?: string[]): Promise<ChannelRow> {
+    if (!this.#listenUrl) {
+      throw new HubError(503, 'swarm_unconfigured', 'Configura HUB_LISTEN_URL para poder escuchar canales');
+    }
+    if (profileIds) this.#channels.setProfiles(channelId, profileIds);
+    const c = this.#channels.row(channelId);
+    if (profileIds?.length && !this.#agentsUrl) {
+      throw new HubError(503, 'swarm_unconfigured', 'Configura HUB_AGENTS_URL para que los perfiles participen');
+    }
+
+    try {
+      const res = await fetch(`${this.#listenUrl}/api/v1/streams`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          url: c.url,
+          label: c.name.slice(0, 60),
+          ...(c.language ? { language: c.language } : {}),
+          keep: 'lease',
+          lease_ttl_s: 120,
+        }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!res.ok) throw new HubError(502, 'listen_error', `Swarm Listen (${res.status}): ${await res.text()}`);
+      const dto = (await res.json()) as { stream_id: string };
+      this.#channels.setListenState(channelId, 'listening', null, dto.stream_id);
+    } catch (err) {
+      const msg = errorMessage(err);
+      this.#channels.setListenState(channelId, 'error', msg);
+      throw err instanceof HubError ? err : new HubError(502, 'listen_unreachable', `No se pudo contactar con Swarm Listen: ${msg}`);
+    }
+
+    await this.#syncActiveAgents().catch((err) => {
+      this.#channels.setListenState(channelId, 'listening', `Agents: ${errorMessage(err)}`);
+    });
+    void this.backfillTranscripts([this.#channels.row(channelId)]).catch(() => {});
+    return this.#channels.row(channelId);
+  }
+
+  async stopChannel(channelId: string): Promise<ChannelRow> {
+    const c = this.#channels.row(channelId);
+    this.#channels.setListenState(channelId, 'idle');
+    if (c.stream_id) await this.#releaseStream(c.stream_id);
+    await this.#syncActiveAgents().catch(() => {});
+    return this.#channels.row(channelId);
+  }
+
+  /** Cambia los perfiles asignados y, si el canal está escuchando, los sincroniza con Agents. */
+  async setChannelProfiles(channelId: string, profileIds: string[]) {
+    this.#channels.setProfiles(channelId, profileIds);
+    if (this.#channels.row(channelId).listen_state === 'listening') await this.#syncActiveAgents();
+  }
+
+  /** Detiene el stream en Listen si ningún canal ni lote lo sigue usando. */
+  async #releaseStream(streamId: string) {
+    if (!this.#listenUrl) return;
+    const stillUsed =
+      this.#db.prepare("SELECT 1 FROM batch_swarms WHERE stream_id = ? AND status = 'active' LIMIT 1").get(streamId) ||
+      this.#db.prepare("SELECT 1 FROM channels WHERE stream_id = ? AND listen_state = 'listening' LIMIT 1").get(streamId);
+    if (stillUsed) return;
+    await fetch(`${this.#listenUrl}/api/v1/streams/${encodeURIComponent(streamId)}`, {
+      method: 'DELETE',
+      signal: AbortSignal.timeout(5000),
+    }).catch(() => {});
+  }
+
+  /** Trae de Listen las frases que falten (tras reinicios o cortes del WebSocket). */
+  async backfillTranscripts(channels?: ChannelRow[]): Promise<void> {
+    if (!this.#listenUrl) return;
+    const list = channels ?? this.#channels.rows().filter((c) => c.stream_id);
+    for (const c of list) {
+      if (!c.stream_id) continue;
+      const since = this.#channels.lastTranscriptAt(c.id);
+      const qs = new URLSearchParams({ limit: '10000', ...(since ? { since } : {}) });
+      try {
+        const res = await fetch(`${this.#listenUrl}/api/v1/streams/${encodeURIComponent(c.stream_id)}/transcript?${qs}`, {
+          signal: AbortSignal.timeout(10_000),
+        });
+        if (!res.ok) continue;
+        const rows = (await res.json()) as Array<{
+          id: string;
+          seq: number;
+          text: string;
+          lang: string | null;
+          wall_start: string;
+          wall_end: string;
+          confidence: number | null;
+        }>;
+        if (Array.isArray(rows) && rows.length) this.#channels.addTranscripts(c.id, c.stream_id, rows);
+      } catch {
+        // Listen caído: se reintenta en la próxima reconexión
+      }
+    }
+  }
+
+  // ----- lotes con escucha (modo anterior a los canales) -----------------------------
 
   getBatchSwarm(batchId: string): BatchSwarmRow | null {
     return (
@@ -120,28 +287,10 @@ export class SwarmBridge {
   async getBatchSwarmLive(batchId: string): Promise<BatchSwarmStatus | null> {
     const row = this.getBatchSwarm(batchId);
     if (!row) return null;
-    if (row.status !== 'active' || !row.stream_id || !this.#listenUrl) return row;
-    try {
-      const res = await fetch(`${this.#listenUrl}/api/v1/streams/${encodeURIComponent(row.stream_id)}`, {
-        signal: AbortSignal.timeout(1000),
-      });
-      if (!res.ok) return row;
-      const st = (await res.json()) as {
-        state?: string;
-        finals?: number;
-        status?: { reason?: string | null };
-        metrics?: { bytes?: number };
-      };
-      return {
-        ...row,
-        listen_state: st.state ?? null,
-        listen_bytes: st.metrics?.bytes ?? 0,
-        listen_finals: st.finals ?? 0,
-        listen_error: st.status?.reason ?? null,
-      };
-    } catch {
-      return row;
-    }
+    if (row.status !== 'active' || !row.stream_id) return row;
+    const st = await this.#listenStatus(row.stream_id);
+    if (!st) return row;
+    return { ...row, listen_state: st.state, listen_bytes: st.bytes, listen_finals: st.finals, listen_error: st.error };
   }
 
   isLogsOnly(batchId: string): boolean {
@@ -189,6 +338,8 @@ export class SwarmBridge {
       this.#db
         .prepare("UPDATE batch_swarms SET stream_id = ?, status = 'active', error = NULL, updated_at = ? WHERE batch_id = ?")
         .run(streamDto.stream_id, nowIso(), opts.batchId);
+      // Todo lo que se escucha queda registrado en un canal, aunque se haya lanzado desde un lote.
+      this.#channels.ensureForUrl(opts.streamUrl, streamDto.stream_id);
 
       await this.#syncActiveAgents();
       this.#events.emit({ type: 'batch.updated', batchId: opts.batchId });
@@ -211,23 +362,26 @@ export class SwarmBridge {
       .prepare("UPDATE batch_swarms SET status = 'stopped', updated_at = ? WHERE batch_id = ?")
       .run(nowIso(), batchId);
 
-    if (row.stream_id && this.#listenUrl) {
-      const stillUsed = this.#db
-        .prepare("SELECT 1 FROM batch_swarms WHERE stream_id = ? AND status = 'active' LIMIT 1")
-        .get(row.stream_id);
-      if (!stillUsed) {
-        await fetch(`${this.#listenUrl}/api/v1/streams/${encodeURIComponent(row.stream_id)}`, {
-          method: 'DELETE',
-          signal: AbortSignal.timeout(5000),
-        }).catch(() => {});
-      }
+    if (row.stream_id) {
+      await this.#releaseStream(row.stream_id);
+      const c = this.#channels.byStreamId(row.stream_id);
+      if (c && !this.#channels.isListening(c.id)) this.#channels.closeOpenBroadcasts(c.id);
     }
 
     await this.#syncActiveAgents().catch(() => {});
     this.#events.emit({ type: 'batch.updated', batchId });
   }
 
-  async #syncActiveAgents(): Promise<void> {
+  // ----- Agents --------------------------------------------------------------------
+
+  /** Serializado: cada sync lee el estado actual al ejecutarse, así el último PUT siempre es el correcto. */
+  #syncActiveAgents(): Promise<void> {
+    const run = this.#syncChain.then(() => this.#doSyncAgents());
+    this.#syncChain = run.catch(() => {});
+    return run;
+  }
+
+  async #doSyncAgents(): Promise<void> {
     if (!this.#agentsUrl) return;
     const rows = this.#db
       .prepare(
@@ -235,7 +389,13 @@ export class SwarmBridge {
            FROM batch_swarms bs
            JOIN launch_jobs j ON j.batch_id = bs.batch_id
            JOIN profiles p ON p.id = j.profile_id
-          WHERE bs.status = 'active' AND bs.stream_id IS NOT NULL AND p.deleted_at IS NULL`,
+          WHERE bs.status = 'active' AND bs.stream_id IS NOT NULL AND p.deleted_at IS NULL
+         UNION
+         SELECT p.id, p.name, p.persona_config, c.stream_id
+           FROM channels c
+           JOIN channel_profiles cp ON cp.channel_id = c.id
+           JOIN profiles p ON p.id = cp.profile_id
+          WHERE c.listen_state = 'listening' AND c.stream_id IS NOT NULL AND p.deleted_at IS NULL`,
       )
       .all() as Array<{ id: string; name: string; persona_config: string; stream_id: string }>;
 
@@ -277,7 +437,10 @@ export class SwarmBridge {
   async #renewLeases(): Promise<void> {
     if (!this.#listenUrl) return;
     const active = this.#db
-      .prepare("SELECT DISTINCT stream_id FROM batch_swarms WHERE status = 'active' AND stream_id IS NOT NULL")
+      .prepare(
+        `SELECT stream_id FROM batch_swarms WHERE status = 'active' AND stream_id IS NOT NULL
+         UNION SELECT stream_id FROM channels WHERE listen_state = 'listening' AND stream_id IS NOT NULL`,
+      )
       .all() as Array<{ stream_id: string }>;
     await Promise.allSettled(
       active.map(({ stream_id }) =>
@@ -291,32 +454,40 @@ export class SwarmBridge {
     );
   }
 
-  async #wsLoop(signal: AbortSignal): Promise<void> {
-    const wsBase = this.#agentsUrl!.replace(/^http/i, 'ws');
+  // ----- WebSockets -------------------------------------------------------------------
+
+  async #wsLoop(url: string, signal: AbortSignal, handlers: { onOpen: () => void; onMessage: (raw: string) => void }): Promise<void> {
     let backoff = 1000;
     while (!signal.aborted) {
       try {
         await new Promise<void>((resolve, reject) => {
-          const ws = new WebSocket(`${wsBase}/ws?types=agent.output`);
-          this.#ws = ws;
+          const ws = new WebSocket(url);
+          this.#sockets.add(ws);
           let opened = false;
           ws.on('open', () => {
             opened = true;
             backoff = 1000;
+            handlers.onOpen();
           });
-          ws.on('message', (raw) => this.#onAgentMessage(raw.toString()));
+          ws.on('message', (raw) => {
+            try {
+              handlers.onMessage(raw.toString());
+            } catch (err) {
+              console.error('[swarm] mensaje no procesado:', errorMessage(err));
+            }
+          });
           ws.on('close', () => {
-            if (this.#ws === ws) this.#ws = null;
+            this.#sockets.delete(ws);
             resolve();
           });
           ws.on('error', (err) => {
-            if (this.#ws === ws) this.#ws = null;
+            this.#sockets.delete(ws);
             if (!opened) reject(err);
             else resolve();
           });
         });
       } catch {
-        // Reintenta con backoff hasta que Agents esté levantado
+        // Reintenta con backoff hasta que el servicio esté levantado
       }
       if (signal.aborted) break;
       try {
@@ -328,14 +499,39 @@ export class SwarmBridge {
     }
   }
 
-  #onAgentMessage(raw: string): void {
-    let msg: AgentOutputMessage;
+  #onListenMessage(raw: string): void {
+    let msg: ListenMessage;
     try {
-      msg = JSON.parse(raw) as AgentOutputMessage;
+      msg = JSON.parse(raw) as ListenMessage;
     } catch {
       return;
     }
-    if (msg.type !== 'agent.output' || !msg.agent_id || !msg.text) return;
+    if (msg.type !== 'transcript.final' || !msg.stream_id || !msg.data?.id || !msg.data.text) return;
+    const c = this.#channels.byStreamId(msg.stream_id);
+    if (!c) return;
+    this.#channels.addTranscripts(c.id, msg.stream_id, [
+      {
+        id: msg.data.id,
+        seq: msg.seq ?? null,
+        text: msg.data.text,
+        lang: msg.data.lang ?? null,
+        wall_start: msg.data.wall?.start ?? nowIso(),
+        wall_end: msg.data.wall?.end ?? msg.data.wall?.start ?? nowIso(),
+        confidence: msg.data.confidence ?? null,
+      },
+    ]);
+  }
+
+  #onAgentMessage(raw: string): void {
+    let msg: AgentMessage;
+    try {
+      msg = JSON.parse(raw) as AgentMessage;
+    } catch {
+      return;
+    }
+    const isOutput = msg.type === 'agent.output';
+    const isDiscard = msg.type === 'agent.decision' && DISCARD_REASONS.has(msg.reason ?? '');
+    if ((!isOutput && !isDiscard) || !msg.agent_id || !msg.text) return;
 
     const profile = this.#db
       .prepare('SELECT id FROM profiles WHERE id = ? AND deleted_at IS NULL')
@@ -347,28 +543,40 @@ export class SwarmBridge {
           .prepare("SELECT batch_id, stream_url FROM batch_swarms WHERE stream_id = ? AND status = 'active' ORDER BY updated_at DESC LIMIT 1")
           .get(msg.stream_id) as { batch_id: string; stream_url: string } | undefined)
       : undefined;
+    const channel = msg.stream_id
+      ? (this.#channels.byStreamId(msg.stream_id) ?? (swarm ? this.#channels.ensureForUrl(swarm.stream_url, msg.stream_id) : null))
+      : null;
 
-    const id = msg.id || randomUUID();
-    const createdAt = msg.created_at || nowIso();
+    const createdAt = msg.created_at || msg.at || nowIso();
+    const broadcastId = channel ? this.#channels.touch(channel.id, createdAt) : null;
+    const triggerText = typeof msg.trigger === 'string' ? msg.trigger : (msg.trigger?.text ?? null);
+
     this.#db
       .prepare(
-        `INSERT OR IGNORE INTO profile_bot_logs(id, profile_id, batch_id, stream_id, stream_url, text, trigger_text, delay_ms, model, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT OR IGNORE INTO profile_bot_logs(id, profile_id, batch_id, stream_id, stream_url, channel_id, broadcast_id, text,
+           trigger_text, delay_ms, model, status, reason, detail, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
-        id,
+        msg.id || randomUUID(),
         profile.id,
         swarm?.batch_id ?? null,
         msg.stream_id ?? null,
-        swarm?.stream_url ?? null,
+        swarm?.stream_url ?? channel?.url ?? null,
+        channel?.id ?? null,
+        broadcastId,
         msg.text,
-        msg.trigger?.text ?? null,
+        triggerText,
         msg.delay_ms ?? null,
         msg.llm?.model ?? null,
-        createdAt,
+        isOutput ? 'emitted' : 'discarded',
+        isOutput ? null : (msg.reason ?? null),
+        isOutput ? null : msg.similar_to ? `Parecido a: «${msg.similar_to}»${msg.by ? ` (${msg.by})` : ''}` : null,
+        new Date(Date.parse(createdAt) || Date.now()).toISOString(),
       );
 
     this.#events.emit({ type: 'profile.log', profileId: profile.id });
     this.#events.emit({ type: 'profiles.changed', ids: [profile.id] });
+    if (channel) this.#events.emit({ type: 'channel.activity', channelId: channel.id });
   }
 }

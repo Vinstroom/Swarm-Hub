@@ -27,6 +27,8 @@ export function useHubEvents(qc: QueryClient) {
     es.addEventListener('batch.updated', () => mark('batches', 'batch'));
     es.addEventListener('profile.log', () => mark('profile-logs', 'profiles'));
     es.addEventListener('engine.health', () => mark('health', 'profiles'));
+    es.addEventListener('channel.updated', () => mark('channels', 'channel', 'broadcasts'));
+    es.addEventListener('channel.activity', () => mark('channels', 'broadcasts', 'timeline'));
 
     return () => {
       es.close();

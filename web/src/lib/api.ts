@@ -212,11 +212,51 @@ export interface BotLog {
   batch_id: string | null;
   stream_id: string | null;
   stream_url: string | null;
+  channel_id: string | null;
+  channel_name?: string | null;
+  channel_platform?: Platform | null;
+  broadcast_id: string | null;
+  broadcast_started_at?: string | null;
   text: string;
   trigger_text: string | null;
   delay_ms: number | null;
   model: string | null;
+  status: 'emitted' | 'discarded';
+  reason: string | null;
+  detail: string | null;
   created_at: string;
+}
+
+export type Platform = 'twitch' | 'youtube' | 'kick' | 'tiktok' | 'facebook' | 'x' | 'stream' | 'web';
+
+export interface Broadcast {
+  id: string;
+  channel_id: string;
+  started_at: string;
+  last_activity_at: string;
+  ended_at: string | null;
+  live: boolean;
+  duration_ms: number;
+  transcript_count?: number;
+  message_count?: number;
+  discarded_count?: number;
+}
+
+export interface Channel {
+  id: string;
+  name: string;
+  url: string;
+  platform: Platform;
+  language: string | null;
+  stream_id: string | null;
+  listen_state: 'idle' | 'listening' | 'error';
+  listen_error: string | null;
+  profile_ids: string[];
+  broadcast_count: number;
+  last_broadcast: Broadcast | null;
+  listen: { state: string | null; bytes: number; finals: number; error: string | null } | null;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface SwarmStatus {

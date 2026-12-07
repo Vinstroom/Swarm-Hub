@@ -1,107 +1,168 @@
-import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, type Health } from './lib/api.ts';
+import { Navigate, NavLink, Outlet, Route, Routes } from 'react-router';
+import { MonitorPlay, Radio, Settings as SettingsIcon, Users, type LucideIcon } from 'lucide-react';
+import { api, type Health, type SwarmStatus } from './lib/api.ts';
 import { useHubEvents } from './lib/events.ts';
-import { cx } from './components/ui.tsx';
+import { StatusDot, cx, type Tone } from './components/ui.tsx';
+import { ChannelsPage } from './pages/ChannelsPage.tsx';
 import { ProfilesPage } from './pages/ProfilesPage.tsx';
-import { LauncherPage, type LaunchPreset } from './pages/LauncherPage.tsx';
-import { SessionsPage } from './pages/SessionsPage.tsx';
+import { BrowsersPage } from './pages/BrowsersPage.tsx';
 import { SettingsPage } from './pages/SettingsPage.tsx';
 
-type Tab = 'profiles' | 'launcher' | 'sessions' | 'settings';
-
-const TABS: { id: Tab; label: string }[] = [
-  { id: 'profiles', label: 'Perfiles' },
-  { id: 'launcher', label: 'Lanzador' },
-  { id: 'sessions', label: 'Sesiones' },
-  { id: 'settings', label: 'Ajustes' },
+const NAV: { to: string; label: string; icon: LucideIcon }[] = [
+  { to: '/canales', label: 'Canales', icon: Radio },
+  { to: '/perfiles', label: 'Perfiles', icon: Users },
+  { to: '/navegadores', label: 'Navegadores', icon: MonitorPlay },
+  { to: '/ajustes', label: 'Ajustes', icon: SettingsIcon },
 ];
 
-const REASON: Record<string, string> = {
-  unreachable: 'Donut no responde (¿está abierto?)',
-  unauthorized: 'Token de Donut inválido',
-  terms_not_accepted: 'Acepta los términos de Wayfern en Donut',
-  payment_required: 'Donut requiere plan de pago',
+export const DONUT_REASON: Record<string, string> = {
+  unreachable: 'No responde. ¿Está abierto?',
+  unauthorized: 'Token inválido',
+  terms_not_accepted: 'Acepta los términos de Wayfern',
+  payment_required: 'Requiere plan de pago',
 };
 
 export function App() {
   const qc = useQueryClient();
   useHubEvents(qc);
-  const [tab, setTab] = useState<Tab>('profiles');
-  const [preset, setPreset] = useState<LaunchPreset | null>(null);
+  return (
+    <Routes>
+      <Route element={<Layout />}>
+        <Route index element={<Navigate to="/canales" replace />} />
+        <Route path="canales" element={<ChannelsPage />} />
+        <Route path="perfiles" element={<ProfilesPage />} />
+        <Route path="navegadores/*" element={<BrowsersPage />} />
+        <Route path="ajustes" element={<SettingsPage />} />
+        <Route path="*" element={<Navigate to="/canales" replace />} />
+      </Route>
+    </Routes>
+  );
+}
+
+function Logo() {
+  return (
+    <div className="flex items-center gap-2.5 px-2">
+      <svg viewBox="0 0 24 24" className="h-6 w-6" aria-hidden>
+        <rect width="24" height="24" rx="6" className="fill-accent" />
+        <circle cx="8" cy="9" r="2.2" className="fill-canvas" />
+        <circle cx="16" cy="9" r="2.2" className="fill-canvas" />
+        <circle cx="12" cy="16" r="2.2" className="fill-canvas" />
+      </svg>
+      <span className="text-[15px] font-semibold tracking-tight text-fg">Swarm Hub</span>
+    </div>
+  );
+}
+
+function Layout() {
   const health = useQuery({ queryKey: ['health'], queryFn: () => api.get<Health>('/health'), refetchInterval: 5000 });
-  const h = health.data;
 
   return (
     <div className="min-h-screen">
-      <header className="sticky top-0 z-40 border-b border-zinc-800 bg-zinc-950/90 backdrop-blur">
-        <div className="mx-auto flex max-w-[1500px] flex-wrap items-center gap-x-6 gap-y-2 px-4 py-2.5">
-          <div className="flex items-center gap-2">
-            <svg viewBox="0 0 32 32" className="h-5 w-5" aria-hidden>
-              <circle cx="9" cy="10" r="5" fill="#10b981" />
-              <circle cx="23" cy="10" r="5" fill="#6366f1" />
-              <circle cx="16" cy="22" r="5" fill="#f59e0b" />
-            </svg>
-            <span className="font-semibold tracking-tight text-zinc-100">Swarm Hub</span>
-          </div>
-          <nav className="flex gap-1">
-            {TABS.map((t) => (
-              <button
-                key={t.id}
-                onClick={() => setTab(t.id)}
-                className={cx(
-                  'rounded-md px-3 py-1.5 text-sm',
-                  tab === t.id ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-400 hover:text-zinc-100',
-                )}
-              >
-                {t.label}
-              </button>
-            ))}
-          </nav>
-          <div className="ml-auto flex items-center gap-4 text-xs text-zinc-400">
-            {h && (
-              <>
-                <span title="CPU media 5 s">CPU {h.system.cpu_pct}%</span>
-                <span title="RAM libre">RAM {(h.system.free_mem_mb / 1024).toFixed(1)} GB libres</span>
-                <span>
-                  Abiertas {h.active_sessions}/{h.max_instances}
-                </span>
-              </>
-            )}
-            <button
-              onClick={() => setTab('settings')}
-              className={cx(
-                'flex items-center gap-1.5 rounded-full px-2.5 py-1 ring-1',
-                h?.engine.ok ? 'bg-emerald-950/60 text-emerald-300 ring-emerald-800/60' : 'bg-red-950/60 text-red-300 ring-red-800/60',
-              )}
-              title={h && !h.engine.ok ? h.engine.message : h?.engine.url}
-            >
-              <span className={cx('h-1.5 w-1.5 rounded-full', h?.engine.ok ? 'bg-emerald-400' : 'bg-red-400')} />
-              {!h ? 'Conectando…' : h.engine.ok ? `Donut · ${h.engine.profileCount} perfiles` : (REASON[h.engine.reason] ?? h.engine.reason)}
-            </button>
-          </div>
+      {/* Barra lateral (escritorio) */}
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-60 flex-col border-r border-line bg-surface md:flex">
+        <div className="pt-5 pb-6 pl-4">
+          <Logo />
         </div>
+        <nav className="flex flex-col gap-0.5 px-3" aria-label="Principal">
+          {NAV.map((n) => (
+            <NavLink
+              key={n.to}
+              to={n.to}
+              className={({ isActive }) =>
+                cx(
+                  'flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors',
+                  isActive ? 'bg-raised text-fg' : 'text-fg-muted hover:bg-raised/60 hover:text-fg',
+                )
+              }
+            >
+              <n.icon className="h-4 w-4" aria-hidden />
+              {n.label}
+            </NavLink>
+          ))}
+        </nav>
+        <div className="mt-auto border-t border-line p-4">
+          <ServicesStatus health={health.data} />
+        </div>
+      </aside>
+
+      {/* Barra superior (móvil / ventanas estrechas) */}
+      <header className="sticky top-0 z-30 flex items-center gap-2 overflow-x-auto border-b border-line bg-surface px-3 py-2 md:hidden">
+        <Logo />
+        <nav className="ml-auto flex gap-1" aria-label="Principal">
+          {NAV.map((n) => (
+            <NavLink
+              key={n.to}
+              to={n.to}
+              aria-label={n.label}
+              title={n.label}
+              className={({ isActive }) => cx('rounded-md p-2', isActive ? 'bg-raised text-fg' : 'text-fg-muted')}
+            >
+              <n.icon className="h-4 w-4" />
+            </NavLink>
+          ))}
+        </nav>
       </header>
 
-      {health.isError && (
-        <div className="border-b border-red-900/60 bg-red-950/40 px-4 py-2 text-center text-sm text-red-300">
-          No se puede contactar con el servidor del Hub: {(health.error as Error).message}
+      <div className="md:pl-60">
+        {health.isError && (
+          <div role="alert" className="border-b border-danger/30 bg-danger-soft px-6 py-2.5 text-sm text-danger">
+            No se puede contactar con el servidor del Hub: {(health.error as Error).message}
+          </div>
+        )}
+        <main className="mx-auto max-w-6xl px-4 py-6 md:px-8 md:py-8">
+          <Outlet />
+        </main>
+      </div>
+    </div>
+  );
+}
+
+function ServicesStatus({ health }: { health: Health | undefined }) {
+  const swarm = useQuery({ queryKey: ['swarm-status'], queryFn: () => api.get<SwarmStatus>('/swarm/status'), refetchInterval: 10_000 });
+  const s = swarm.data;
+
+  const rows: { label: string; tone: Tone; detail: string; title?: string }[] = [
+    {
+      label: 'Donut',
+      tone: !health ? 'neutral' : health.engine.ok ? 'ok' : 'danger',
+      detail: !health ? 'Conectando…' : health.engine.ok ? `${health.engine.profileCount} perfiles` : (DONUT_REASON[health.engine.reason] ?? health.engine.reason),
+      title: health && !health.engine.ok ? health.engine.message : health?.engine.url,
+    },
+    {
+      label: 'Listen',
+      tone: !s ? 'neutral' : !s.listen.configured ? 'neutral' : s.listen.ok ? 'ok' : 'danger',
+      detail: !s ? '…' : !s.listen.configured ? 'Sin configurar' : s.listen.ok ? 'Transcripción' : 'Apagado',
+      title: s?.listen.url ?? undefined,
+    },
+    {
+      label: 'Agents',
+      tone: !s ? 'neutral' : !s.agents.configured ? 'neutral' : s.agents.ok ? 'ok' : 'danger',
+      detail: !s ? '…' : !s.agents.configured ? 'Sin configurar' : s.agents.ok ? 'IA' : 'Apagado',
+      title: s?.agents.url ?? undefined,
+    },
+  ];
+
+  return (
+    <div className="grid gap-3">
+      <NavLink to="/ajustes" className="grid gap-2 rounded-md text-xs" title="Ver ajustes de conexión">
+        {rows.map((r) => (
+          <div key={r.label} className="flex items-center gap-2" title={r.title}>
+            <StatusDot tone={r.tone} />
+            <span className="font-medium text-fg">{r.label}</span>
+            <span className="ml-auto truncate text-fg-subtle">{r.detail}</span>
+          </div>
+        ))}
+      </NavLink>
+      {health && (
+        <div className="flex justify-between border-t border-line pt-3 text-xs text-fg-subtle">
+          <span title="CPU media de los últimos 5 s">CPU {health.system.cpu_pct}%</span>
+          <span title="RAM libre">{(health.system.free_mem_mb / 1024).toFixed(1)} GB libres</span>
+          <span title="Navegadores abiertos / límite">
+            {health.active_sessions}/{health.max_instances}
+          </span>
         </div>
       )}
-
-      <main className="mx-auto max-w-[1500px] px-4 py-5">
-        {tab === 'profiles' && (
-          <ProfilesPage
-            onLaunchSelection={(filter, label) => {
-              setPreset({ filter, label });
-              setTab('launcher');
-            }}
-          />
-        )}
-        {tab === 'launcher' && <LauncherPage preset={preset} clearPreset={() => setPreset(null)} />}
-        {tab === 'sessions' && <SessionsPage />}
-        {tab === 'settings' && <SettingsPage />}
-      </main>
     </div>
   );
 }

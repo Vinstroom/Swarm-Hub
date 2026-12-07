@@ -84,6 +84,10 @@ Para leer la persona de un perfil: `GET /api/v1/profiles/<profile_id>` → `pers
 | `POST /api/v1/batches/:id/pause\|resume\|cancel\|stop-all` | Control de lotes |
 | `GET /api/v1/sessions` · `WS /cdp/:session_id` | Registro CDP y gateway |
 | `GET /api/v1/health` · `PUT /api/v1/settings` | Estado y ajustes |
+| `GET/POST /api/v1/channels` · `GET/PATCH/DELETE /api/v1/channels/:id` | Canales: URLs de stream guardadas (`{url, name?, language?, profile_ids?}`) |
+| `POST /api/v1/channels/:id/listen` · `/stop` · `PUT /channels/:id/profiles` | Escuchar un canal con los perfiles asignados (Listen + Agents) |
+| `GET /api/v1/channels/:id/broadcasts` · `/broadcasts/:bid` | Transmisiones (bloques de actividad, corte tras 15 min sin audio) y su transcripción con los mensajes de la IA |
+| `GET /api/v1/profiles/:id/logs` | Lo que la IA pensaba decir (`?channel_id`, `broadcast_id`, `from`, `to`, `include_discarded=1`) |
 
 ## Seguridad
 

@@ -1,22 +1,48 @@
 import { useMemo, useState } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useNavigate } from 'react-router';
+import { BookmarkPlus, CopyPlus, MessageSquareText, Pencil, Play, Plus, Rocket, Search, Square, Tag as TagIcon, Trash2, Users, X } from 'lucide-react';
 import { api, ApiError, type Profile, type SavedFilter, type Tag } from '../lib/api.ts';
 import { CloneDialog } from '../components/CloneDialog.tsx';
+import { useDialogs } from '../components/dialogs.tsx';
 import { ProfileEditor, useProxies } from '../components/ProfileEditor.tsx';
 import { ProfileLogsModal } from '../components/ProfileLogsModal.tsx';
-import { Badge, Button, Empty, ErrorBox, Input, TagChip, cx, timeAgo, useDebounced } from '../components/ui.tsx';
+import { Button, Empty, ErrorBox, IconButton, Input, Menu, PageHeader, Status, TagChip, cx, timeAgo, useDebounced, type Tone } from '../components/ui.tsx';
 
-const SYNC_BADGE: Record<Profile['sync_state'], { tone: 'green' | 'amber' | 'red' | 'neutral'; label: string }> = {
-  synced: { tone: 'green', label: 'sincronizado' },
-  pending_create: { tone: 'amber', label: 'creando…' },
-  pending_update: { tone: 'amber', label: 'actualizando…' },
-  pending_delete: { tone: 'amber', label: 'borrando…' },
-  error: { tone: 'red', label: 'error' },
-  orphaned: { tone: 'red', label: 'huérfano' },
+const SYNC_STATUS: Partial<Record<Profile['sync_state'], { tone: Tone; label: string }>> = {
+  pending_create: { tone: 'warn', label: 'Creando en Donut…' },
+  pending_update: { tone: 'warn', label: 'Sincronizando…' },
+  pending_delete: { tone: 'warn', label: 'Borrando…' },
+  error: { tone: 'danger', label: 'Error de sincronización' },
+  orphaned: { tone: 'danger', label: 'No existe en Donut' },
 };
 
-export function ProfilesPage({ onLaunchSelection }: { onLaunchSelection: (filter: unknown, label: string) => void }) {
+const OS_LABEL: Record<string, string> = { windows: 'Windows', macos: 'macOS', linux: 'Linux', android: 'Android', ios: 'iOS' };
+
+function ProfileState({ p }: { p: Profile }) {
+  const sync = SYNC_STATUS[p.sync_state];
+  if (sync) {
+    return (
+      <Status tone={sync.tone} title={p.sync_error ?? undefined}>
+        {sync.label}
+      </Status>
+    );
+  }
+  if (p.session) return <Status tone="accent">Abierto</Status>;
+  if (p.engine.running_in_donut) {
+    return (
+      <Status tone="accent" title="Abierto desde Donut. Pulsa Abrir para registrarlo en el Hub.">
+        Abierto en Donut
+      </Status>
+    );
+  }
+  return <Status tone="neutral">Cerrado</Status>;
+}
+
+export function ProfilesPage() {
   const qc = useQueryClient();
+  const navigate = useNavigate();
+  const { confirm, prompt } = useDialogs();
   const [query, setQuery] = useState('');
   const debouncedQuery = useDebounced(query, 250);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -64,251 +90,297 @@ export function ProfilesPage({ onLaunchSelection }: { onLaunchSelection: (filter
       return n;
     });
 
-  const bulkTag = (mode: 'add' | 'remove') => {
-    const raw = window.prompt(mode === 'add' ? 'Tags a añadir (separados por espacio)' : 'Tags a quitar (separados por espacio)');
+  const bulkTag = async (mode: 'add' | 'remove') => {
+    const raw = await prompt({
+      title: mode === 'add' ? `Añadir tags a ${selected.size} perfiles` : `Quitar tags de ${selected.size} perfiles`,
+      label: 'Tags',
+      hint: 'Separados por espacio o coma.',
+      placeholder: 'qa geo:es',
+      confirmLabel: mode === 'add' ? 'Añadir' : 'Quitar',
+    });
     const tags = raw?.split(/[\s,]+/).filter(Boolean);
     if (!tags?.length) return;
+    run.mutate(() => api.post('/profiles/bulk', { ids: [...selected], [mode === 'add' ? 'add_tags' : 'remove_tags']: tags }));
+  };
+
+  const removeProfiles = async (ids: string[], label: string) => {
+    const ok = await confirm({
+      title: `Eliminar ${label}`,
+      message: 'Donut los moverá a su papelera. Los mensajes registrados por la IA también se borran.',
+      confirmLabel: 'Eliminar',
+      danger: true,
+    });
+    if (!ok) return;
     run.mutate(() =>
-      api.post('/profiles/bulk', { ids: [...selected], [mode === 'add' ? 'add_tags' : 'remove_tags']: tags }),
+      ids.length === 1
+        ? api.del(`/profiles/${ids[0]}`)
+        : api.post('/profiles/bulk', { ids, delete: true }).then(() => setSelected(new Set())),
     );
   };
 
+  const launchSelection = () =>
+    navigate('/navegadores', {
+      state: { preset: { filter: { ids: [...selected] }, label: `${selected.size} perfiles seleccionados en Perfiles` } },
+    });
+
   return (
-    <div className="flex gap-5">
-      {/* --- Sidebar: tags y filtros guardados --- */}
-      <aside className="hidden w-56 shrink-0 lg:block">
-        <h3 className="mb-2 text-xs font-semibold tracking-wide text-zinc-500 uppercase">Tags</h3>
-        <p className="mb-2 text-[11px] text-zinc-600">Clic: incluir · Alt+clic: excluir</p>
-        <div className="flex max-h-[45vh] flex-col gap-0.5 overflow-y-auto pr-1">
-          {(tagsQ.data ?? []).map((t) => (
-            <button
-              key={t.id}
-              onClick={(e) => appendToQuery(e.altKey ? `-${t.name}` : t.name)}
-              className="flex items-center justify-between rounded px-2 py-1 text-left font-mono text-xs text-zinc-300 hover:bg-zinc-800"
-            >
-              <span className="flex items-center gap-1.5 truncate">
-                <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: t.color ?? '#71717a' }} />
-                {t.name}
-              </span>
-              <span className="text-zinc-600">{t.profile_count}</span>
-            </button>
-          ))}
-          {tagsQ.data?.length === 0 && <span className="px-2 text-xs text-zinc-600">Sin tags todavía</span>}
-        </div>
+    <>
+      <PageHeader
+        title="Perfiles"
+        description="Cada perfil es un navegador aislado de Donut con su propia personalidad para la IA."
+        actions={
+          <Button variant="primary" icon={Plus} onClick={() => setEditing('new')}>
+            Nuevo perfil
+          </Button>
+        }
+      />
 
-        <h3 className="mt-5 mb-2 text-xs font-semibold tracking-wide text-zinc-500 uppercase">Filtros guardados</h3>
-        <div className="flex flex-col gap-0.5">
-          {(filtersQ.data ?? []).map((f) => (
-            <div key={f.id} className="group flex items-center justify-between rounded px-2 py-1 hover:bg-zinc-800">
-              <button className="truncate text-left text-xs text-zinc-300" title={f.query} onClick={() => setQuery(f.query)}>
-                {f.name}
-              </button>
+      <div className="flex gap-8">
+        {/* --- Tags y filtros guardados --- */}
+        <aside className="hidden w-52 shrink-0 lg:block">
+          <h2 className="mb-2 text-xs font-semibold tracking-wide text-fg-subtle uppercase">Tags</h2>
+          <div className="flex max-h-[45vh] flex-col gap-0.5 overflow-y-auto pr-1">
+            {(tagsQ.data ?? []).map((t) => (
               <button
-                className="hidden text-xs text-zinc-600 group-hover:block hover:text-red-400"
-                onClick={() => run.mutate(() => api.del(`/filters/${f.id}`).then(() => qc.invalidateQueries({ queryKey: ['filters'] })))}
+                key={t.id}
+                onClick={(e) => appendToQuery(e.altKey ? `-${t.name}` : t.name)}
+                title="Clic para filtrar · Alt+clic para excluir"
+                className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm text-fg-muted hover:bg-raised hover:text-fg"
               >
-                ✕
-              </button>
-            </div>
-          ))}
-          <Button
-            size="sm"
-            variant="ghost"
-            className="justify-start"
-            disabled={!query.trim() || !!filterError}
-            onClick={() => {
-              const name = window.prompt('Nombre del filtro', query);
-              if (name) run.mutate(() => api.post('/filters', { name, query }).then(() => qc.invalidateQueries({ queryKey: ['filters'] })));
-            }}
-          >
-            + Guardar filtro actual
-          </Button>
-        </div>
-      </aside>
-
-      {/* --- Contenido --- */}
-      <section className="min-w-0 flex-1">
-        <div className="mb-3 flex flex-wrap items-start gap-2">
-          <div className="min-w-64 flex-1">
-            <Input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder='Filtrar: qa geo:es (android OR ios) -banned "checkout" is:running'
-              className={cx('font-mono text-xs', filterError && 'border-red-700 focus:border-red-500')}
-            />
-            <div className="mt-1 h-4 text-[11px]">
-              {filterError ? (
-                <span className="text-red-400">{filterError}</span>
-              ) : (
-                <span className="text-zinc-600">
-                  {profilesQ.data ? `${profilesQ.data.total} perfiles` : '…'} · AND implícito · OR · -excluir · ns:* · "texto en persona" · is:running|stopped|error
+                <span className="flex min-w-0 items-center gap-2">
+                  <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: t.color ?? 'var(--color-fg-subtle)' }} />
+                  <span className="truncate">{t.name}</span>
                 </span>
-              )}
-            </div>
+                <span className="text-xs text-fg-subtle">{t.profile_count}</span>
+              </button>
+            ))}
+            {tagsQ.data?.length === 0 && <span className="px-2 text-sm text-fg-subtle">Sin tags todavía</span>}
           </div>
-          <Button variant="primary" onClick={() => setEditing('new')}>
-            + Nuevo perfil
-          </Button>
-        </div>
 
-        {selected.size > 0 && (
-          <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-emerald-900/60 bg-emerald-950/30 px-3 py-2 text-sm">
-            <span className="mr-2 text-emerald-300">{selected.size} seleccionados</span>
-            <Button size="sm" onClick={() => bulkTag('add')}>
-              + Tag
-            </Button>
-            <Button size="sm" onClick={() => bulkTag('remove')}>
-              − Tag
-            </Button>
-            <Button size="sm" variant="primary" onClick={() => onLaunchSelection({ ids: [...selected] }, `${selected.size} perfiles seleccionados`)}>
-              Lanzar en lote…
-            </Button>
+          <h2 className="mt-6 mb-2 text-xs font-semibold tracking-wide text-fg-subtle uppercase">Búsquedas guardadas</h2>
+          <div className="flex flex-col gap-0.5">
+            {(filtersQ.data ?? []).map((f) => (
+              <div key={f.id} className="group flex items-center justify-between rounded-md hover:bg-raised">
+                <button className="min-w-0 flex-1 truncate px-2 py-1.5 text-left text-sm text-fg-muted hover:text-fg" title={f.query} onClick={() => setQuery(f.query)}>
+                  {f.name}
+                </button>
+                <IconButton
+                  icon={X}
+                  label={`Borrar búsqueda «${f.name}»`}
+                  className="invisible h-7 w-7 group-hover:visible"
+                  onClick={() => run.mutate(() => api.del(`/filters/${f.id}`).then(() => qc.invalidateQueries({ queryKey: ['filters'] })))}
+                />
+              </div>
+            ))}
             <Button
               size="sm"
-              variant="danger"
-              onClick={() => {
-                if (window.confirm(`¿Eliminar ${selected.size} perfiles? Donut los moverá a su papelera.`)) {
-                  run.mutate(() => api.post('/profiles/bulk', { ids: [...selected], delete: true }).then(() => setSelected(new Set())));
-                }
+              variant="ghost"
+              icon={BookmarkPlus}
+              className="mt-1 justify-start"
+              disabled={!query.trim() || !!filterError}
+              onClick={async () => {
+                const name = await prompt({ title: 'Guardar búsqueda', label: 'Nombre', defaultValue: query, confirmLabel: 'Guardar' });
+                if (name) run.mutate(() => api.post('/filters', { name, query }).then(() => qc.invalidateQueries({ queryKey: ['filters'] })));
               }}
             >
-              Eliminar
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => setSelected(new Set())}>
-              Limpiar
+              Guardar búsqueda actual
             </Button>
           </div>
-        )}
+        </aside>
 
-        <div className="mb-3">
-          <ErrorBox error={actionError} />
-        </div>
+        {/* --- Lista --- */}
+        <section className="min-w-0 flex-1">
+          <div className="mb-4">
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-fg-subtle" aria-hidden />
+              <Input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Buscar por nombre, tag o texto de la personalidad"
+                aria-label="Buscar perfiles"
+                className={cx('pl-9', filterError && 'border-danger focus:border-danger')}
+              />
+            </div>
+            <p className="mt-1.5 text-xs">
+              {filterError ? (
+                <span className="text-danger">{filterError}</span>
+              ) : (
+                <span className="text-fg-subtle">
+                  {profilesQ.data ? `${profilesQ.data.total.toLocaleString('es')} perfiles` : 'Cargando…'}
+                  <span className="hidden sm:inline">
+                    {' '}
+                    · Filtros: <code className="text-fg-muted">geo:es</code>, <code className="text-fg-muted">-baneado</code>, <code className="text-fg-muted">android OR ios</code>,{' '}
+                    <code className="text-fg-muted">is:running</code>
+                  </span>
+                </span>
+              )}
+            </p>
+          </div>
 
-        {items.length === 0 && !profilesQ.isLoading ? (
-          <Empty>
-            {query ? 'Ningún perfil coincide con el filtro.' : 'Todavía no hay perfiles. Crea uno o abre Donut para importar los existentes.'}
-          </Empty>
-        ) : (
-          <div className="overflow-x-auto rounded-lg border border-zinc-800">
-            <table className="w-full text-sm">
-              <thead className="bg-zinc-900 text-left text-xs text-zinc-500">
-                <tr>
-                  <th className="w-8 px-3 py-2">
-                    <input
-                      type="checkbox"
-                      aria-label="Seleccionar todos"
-                      className="accent-emerald-500"
-                      checked={allVisibleSelected}
-                      onChange={() =>
-                        setSelected((s) => {
-                          const n = new Set(s);
-                          for (const p of items) {
-                            if (allVisibleSelected) n.delete(p.id);
-                            else n.add(p.id);
-                          }
-                          return n;
-                        })
-                      }
-                    />
-                  </th>
-                  <th className="px-3 py-2 font-medium">Perfil</th>
-                  <th className="px-3 py-2 font-medium">Tags</th>
-                  <th className="px-3 py-2 font-medium">SO · Proxy</th>
-                  <th className="px-3 py-2 font-medium">Estado</th>
-                  <th className="px-3 py-2" />
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-zinc-800/70">
-                {items.map((p) => {
-                  const sync = SYNC_BADGE[p.sync_state];
-                  const open = !!p.session;
-                  return (
-                    <tr key={p.id} className={cx('hover:bg-zinc-900/60', selected.has(p.id) && 'bg-emerald-950/20')}>
-                      <td className="px-3 py-2">
-                        <input type="checkbox" aria-label={`Seleccionar ${p.name}`} className="accent-emerald-500" checked={selected.has(p.id)} onChange={() => toggle(p.id)} />
-                      </td>
-                      <td className="px-3 py-2">
-                        <button className="text-left font-medium text-zinc-100 hover:text-emerald-300" onClick={() => setEditing(p)}>
-                          {p.name}
-                        </button>
-                        <div className="max-w-xs truncate text-xs text-zinc-500" title={p.persona_config}>
-                          {p.description || p.persona_config.split('\n')[0] || '—'}
-                        </div>
-                      </td>
-                      <td className="px-3 py-2">
-                        <div className="flex max-w-sm flex-wrap gap-1">
-                          {p.tags.map((t) => (
-                            <TagChip key={t} name={t} color={tagColor.get(t.toLowerCase())} onClick={(e) => appendToQuery(e.altKey ? `-${t}` : t)} />
-                          ))}
-                        </div>
-                      </td>
-                      <td className="px-3 py-2 text-xs text-zinc-400">
-                        <div>{p.engine.os ?? '—'}</div>
-                        <div className="truncate text-zinc-500">{p.engine.proxy_id ? (proxyName.get(p.engine.proxy_id) ?? p.engine.proxy_id) : 'sin proxy'}</div>
-                      </td>
-                      <td className="px-3 py-2">
-                        <div className="flex flex-wrap items-center gap-1">
-                          <Badge tone={sync.tone} title={p.sync_error ?? undefined}>
-                            {sync.label}
-                            {p.sync_error && p.sync_state !== 'error' ? ' ⚠' : ''}
-                          </Badge>
-                          {open ? (
-                            <Badge tone="blue">abierto :{p.session!.cdp_port}</Badge>
-                          ) : p.engine.running_in_donut ? (
-                            <Badge tone="violet" title="Abierto desde Donut. Pulsa Abrir para registrarlo en el Hub.">
-                              abierto en Donut
-                            </Badge>
-                          ) : null}
-                        </div>
-                        <div className="mt-0.5 text-[11px] text-zinc-600">{p.last_launched_at ? `usado ${timeAgo(p.last_launched_at)}` : ''}</div>
-                      </td>
-                      <td className="px-3 py-2">
-                        <div className="flex justify-end gap-1">
-                          {open ? (
-                            <Button size="sm" onClick={() => run.mutate(() => api.post(`/profiles/${p.id}/stop`))}>
-                              ■ Cerrar
-                            </Button>
+          {selected.size > 0 && (
+            <div className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border border-accent/40 bg-accent-soft px-4 py-2.5">
+              <span className="mr-2 text-sm font-medium text-fg">{selected.size} seleccionados</span>
+              <Button size="sm" icon={Rocket} variant="primary" onClick={launchSelection}>
+                Abrir en lote
+              </Button>
+              <Button size="sm" icon={TagIcon} onClick={() => void bulkTag('add')}>
+                Añadir tags
+              </Button>
+              <Button size="sm" onClick={() => void bulkTag('remove')}>
+                Quitar tags
+              </Button>
+              <Button size="sm" variant="danger" icon={Trash2} onClick={() => void removeProfiles([...selected], `${selected.size} perfiles`)}>
+                Eliminar
+              </Button>
+              <Button size="sm" variant="ghost" className="ml-auto" onClick={() => setSelected(new Set())}>
+                Quitar selección
+              </Button>
+            </div>
+          )}
+
+          {actionError != null && (
+            <div className="mb-4">
+              <ErrorBox error={actionError} />
+            </div>
+          )}
+
+          {items.length === 0 && !profilesQ.isLoading ? (
+            query ? (
+              <Empty icon={Search} title="Ningún perfil coincide">
+                Prueba con otra búsqueda o quita algún filtro.
+              </Empty>
+            ) : (
+              <Empty
+                icon={Users}
+                title="Todavía no hay perfiles"
+                action={
+                  <Button variant="primary" icon={Plus} onClick={() => setEditing('new')}>
+                    Nuevo perfil
+                  </Button>
+                }
+              >
+                Crea uno aquí o abre Donut: los perfiles que ya tengas allí se importan solos.
+              </Empty>
+            )
+          ) : (
+            <div className="overflow-x-auto rounded-lg border border-line bg-surface">
+              <table className="w-full text-sm">
+                <thead className="border-b border-line text-left text-xs text-fg-subtle">
+                  <tr>
+                    <th className="w-10 py-3 pl-4">
+                      <input
+                        type="checkbox"
+                        aria-label="Seleccionar todos"
+                        className="h-4 w-4 accent-accent"
+                        checked={allVisibleSelected}
+                        onChange={() =>
+                          setSelected((s) => {
+                            const n = new Set(s);
+                            for (const p of items) {
+                              if (allVisibleSelected) n.delete(p.id);
+                              else n.add(p.id);
+                            }
+                            return n;
+                          })
+                        }
+                      />
+                    </th>
+                    <th className="px-3 py-3 font-medium">Perfil</th>
+                    <th className="hidden px-3 py-3 font-medium md:table-cell">Tags</th>
+                    <th className="px-3 py-3 font-medium">Estado</th>
+                    <th className="hidden px-3 py-3 font-medium xl:table-cell">Navegador</th>
+                    <th className="hidden px-3 py-3 text-right font-medium whitespace-nowrap sm:table-cell">Mensajes IA</th>
+                    <th className="py-3 pr-4" />
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line">
+                  {items.map((p) => {
+                    const open = !!p.session;
+                    return (
+                      <tr key={p.id} className={cx('hover:bg-raised/40', selected.has(p.id) && 'bg-accent-soft/60')}>
+                        <td className="py-3 pl-4">
+                          <input
+                            type="checkbox"
+                            aria-label={`Seleccionar ${p.name}`}
+                            className="h-4 w-4 accent-accent"
+                            checked={selected.has(p.id)}
+                            onChange={() => toggle(p.id)}
+                          />
+                        </td>
+                        <td className="max-w-xs px-3 py-3">
+                          <button className="text-left font-medium text-fg hover:text-accent" onClick={() => setEditing(p)}>
+                            {p.name}
+                          </button>
+                          <div className="truncate text-xs text-fg-subtle" title={p.persona_config}>
+                            {p.description || p.persona_config.split('\n')[0] || 'Sin personalidad definida'}
+                          </div>
+                        </td>
+                        <td className="hidden px-3 py-3 md:table-cell">
+                          <div className="flex max-w-xs flex-wrap gap-1">
+                            {p.tags.map((t) => (
+                              <TagChip key={t} name={t} color={tagColor.get(t.toLowerCase())} onClick={(e) => appendToQuery(e.altKey ? `-${t}` : t)} />
+                            ))}
+                          </div>
+                        </td>
+                        <td className="px-3 py-3">
+                          <ProfileState p={p} />
+                          {p.last_launched_at && <div className="mt-0.5 text-xs text-fg-subtle">Usado {timeAgo(p.last_launched_at)}</div>}
+                        </td>
+                        <td className="hidden px-3 py-3 text-xs text-fg-muted xl:table-cell">
+                          <div>{p.engine.os ? OS_LABEL[p.engine.os] : '—'}</div>
+                          <div className="truncate text-fg-subtle">
+                            {p.engine.proxy_id ? (proxyName.get(p.engine.proxy_id) ?? p.engine.proxy_id) : 'Sin proxy'}
+                          </div>
+                        </td>
+                        <td className="hidden px-3 py-3 text-right sm:table-cell">
+                          {p.log_count ? (
+                            <button className="text-sm text-fg-muted hover:text-accent" onClick={() => setLogsFor(p)}>
+                              {p.log_count.toLocaleString('es')}
+                            </button>
                           ) : (
-                            <Button size="sm" disabled={!p.donut_id} onClick={() => run.mutate(() => api.post(`/profiles/${p.id}/launch`, {}))}>
-                              ▶ Abrir
-                            </Button>
+                            <span className="text-fg-subtle">—</span>
                           )}
-                          <Button size="sm" variant="ghost" onClick={() => setLogsFor(p)}>
-                            Logs{p.log_count ? ` (${p.log_count})` : ''}
-                          </Button>
-                          <Button size="sm" variant="ghost" disabled={!p.donut_id} onClick={() => setCloning(p)}>
-                            Clonar
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            className="hover:text-red-400"
-                            onClick={() => {
-                              if (window.confirm(`¿Eliminar "${p.name}"? Donut lo moverá a su papelera.`)) run.mutate(() => api.del(`/profiles/${p.id}`));
-                            }}
-                          >
-                            Eliminar
-                          </Button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+                        </td>
+                        <td className="py-3 pr-4">
+                          <div className="flex items-center justify-end gap-1">
+                            {open ? (
+                              <Button size="sm" icon={Square} onClick={() => run.mutate(() => api.post(`/profiles/${p.id}/stop`))}>
+                                Cerrar
+                              </Button>
+                            ) : (
+                              <Button
+                                size="sm"
+                                icon={Play}
+                                disabled={!p.donut_id}
+                                title={!p.donut_id ? 'Todavía no está creado en Donut' : undefined}
+                                onClick={() => run.mutate(() => api.post(`/profiles/${p.id}/launch`, {}))}
+                              >
+                                Abrir
+                              </Button>
+                            )}
+                            <Menu
+                              items={[
+                                { label: 'Editar', icon: Pencil, onSelect: () => setEditing(p) },
+                                { label: 'Ver mensajes de la IA', icon: MessageSquareText, onSelect: () => setLogsFor(p) },
+                                { label: 'Clonar', icon: CopyPlus, disabled: !p.donut_id, onSelect: () => setCloning(p) },
+                                { label: 'Eliminar', icon: Trash2, danger: true, onSelect: () => void removeProfiles([p.id], `«${p.name}»`) },
+                              ]}
+                            />
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      </div>
 
-      {editing && (
-        <ProfileEditor
-          profile={editing === 'new' ? null : editing}
-          onClose={() => setEditing(null)}
-          onOpenLogs={(p) => setLogsFor(p)}
-        />
-      )}
+      {editing && <ProfileEditor profile={editing === 'new' ? null : editing} onClose={() => setEditing(null)} onOpenLogs={(p) => setLogsFor(p)} />}
       {cloning && <CloneDialog profile={cloning} onClose={() => setCloning(null)} />}
       {logsFor && <ProfileLogsModal profile={logsFor} onClose={() => setLogsFor(null)} />}
-    </div>
+    </>
   );
 }

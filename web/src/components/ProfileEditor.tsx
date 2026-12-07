@@ -83,7 +83,7 @@ export function ProfileEditor({
   return (
     <Modal
       wide
-      title={editing ? `Editar · ${profile.name}` : 'Nuevo perfil'}
+      title={editing ? `Editar ${profile.name}` : 'Nuevo perfil'}
       onClose={onClose}
       footer={
         <>
@@ -96,7 +96,7 @@ export function ProfileEditor({
                 onOpenLogs(profile);
               }}
             >
-              Ver logs ({profile.log_count ?? 0})
+              Mensajes de la IA ({profile.log_count ?? 0})
             </Button>
           )}
           <Button variant="ghost" onClick={onClose}>
@@ -123,7 +123,7 @@ export function ProfileEditor({
         </Field>
 
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="SO del fingerprint" hint={osLocked ? 'Fijo tras crear el perfil (clónalo para cambiarlo).' : 'Wayfern genera una identidad coherente con este SO.'}>
+          <Field label="Sistema operativo" hint={osLocked ? 'Fijo tras crear el perfil (clónalo para cambiarlo).' : 'Wayfern genera una identidad coherente con este SO.'}>
             <Select value={os} disabled={osLocked} onChange={(e) => setOs(e.target.value as Os)}>
               {OS_OPTIONS.map((o) => (
                 <option key={o.value} value={o.value}>
@@ -132,7 +132,7 @@ export function ProfileEditor({
               ))}
             </Select>
           </Field>
-          <Field label="Proxy (gestionado en Donut)" error={proxiesError ? 'No se pudo leer la lista de proxies de Donut' : null}>
+          <Field label="Proxy" hint="Los proxies se gestionan en Donut." error={proxiesError ? 'No se pudo leer la lista de proxies de Donut' : null}>
             <Select value={proxyId} onChange={(e) => setProxyId(e.target.value)}>
               <option value="">Sin proxy (conexión directa)</option>
               {proxies.map((p) => (
@@ -146,16 +146,16 @@ export function ProfileEditor({
           </Field>
         </div>
 
-        <Field label="URLs de inicio" hint="Una por línea (máx. 20). Se abren al lanzar si el lote no indica URL.">
+        <Field label="URLs de inicio" hint="Una por línea. Se abren al lanzar el perfil si el lote no indica otra.">
           <Textarea rows={2} value={startUrls} onChange={(e) => setStartUrls(e.target.value)} className="font-mono text-xs" placeholder="https://…" />
         </Field>
 
-        <div className="grid gap-2">
+        <div className="grid gap-1.5">
           <div className="flex items-end justify-between gap-3">
-            <span className="text-xs font-medium text-zinc-400">
-              System Prompt / Personalidad (si quieres prefijo «Bot - », inclúyelo aquí)
-            </span>
-            <Select value={format} onChange={(e) => setFormat(e.target.value as PersonaFormat)} className="w-32">
+            <label htmlFor="persona" className="text-sm font-medium text-fg">
+              Personalidad para la IA
+            </label>
+            <Select value={format} onChange={(e) => setFormat(e.target.value as PersonaFormat)} className="w-32" aria-label="Formato">
               <option value="text">Texto</option>
               <option value="markdown">Markdown</option>
               <option value="json">JSON</option>
@@ -163,15 +163,21 @@ export function ProfileEditor({
             </Select>
           </div>
           <Textarea
+            id="persona"
             rows={12}
             value={persona}
             onChange={(e) => setPersona(e.target.value)}
             spellCheck={false}
-            className="font-mono text-xs leading-relaxed"
-            placeholder={'Nombre: Lucía, 34, Madrid\nRol: compradora frecuente\nInstrucciones: …'}
+            className="font-mono text-[13px] leading-relaxed"
+            placeholder={'Bot - Lucía, 34 años, de Madrid.\nCompradora frecuente, curiosa, escribe frases cortas.'}
           />
-          {personaError && <span className="text-xs text-red-400">{personaError}</span>}
-          <span className="text-xs text-zinc-500">Solo se guarda en la base local del Hub; Donut no la ve. Disponible para tus servicios vía la API.</span>
+          {personaError ? (
+            <span className="text-xs text-danger">{personaError}</span>
+          ) : (
+            <span className="text-xs text-fg-subtle">
+              Es el system prompt del perfil: se envía tal cual a la IA. Si quieres el prefijo «Bot - », inclúyelo aquí. Solo se guarda en el Hub, Donut no lo ve.
+            </span>
+          )}
         </div>
 
         <ErrorBox error={save.error} />

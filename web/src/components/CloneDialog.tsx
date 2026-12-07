@@ -35,7 +35,7 @@ export function CloneDialog({ profile, onClose }: { profile: Profile; onClose: (
   if (warnings) {
     return (
       <Modal title="Clon creado" onClose={onClose} footer={<Button onClick={onClose}>Entendido</Button>}>
-        <ul className="list-disc space-y-1 pl-5 text-sm text-amber-300">
+        <ul className="list-disc space-y-1 pl-5 text-sm text-warn">
           {warnings.map((w) => (
             <li key={w}>{w}</li>
           ))}
@@ -64,7 +64,7 @@ export function CloneDialog({ profile, onClose }: { profile: Profile; onClose: (
           <Input autoFocus value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
         <div className="grid gap-2">
-          <Checkbox label="Copiar persona/configuración" checked={copyPersona} onChange={setCopyPersona} />
+          <Checkbox label="Copiar personalidad" checked={copyPersona} onChange={setCopyPersona} />
           <Checkbox label="Copiar tags" checked={copyTags} onChange={setCopyTags} />
           <Checkbox
             label="Copiar cookies y almacenamiento"
@@ -75,14 +75,14 @@ export function CloneDialog({ profile, onClose }: { profile: Profile; onClose: (
         </div>
         <Field
           label="Fingerprint"
-          hint={fingerprint === 'same' ? '⚠ Mismo dispositivo: los dos perfiles serán vinculables entre sí.' : 'Wayfern genera una identidad nueva con el mismo SO.'}
+          hint={fingerprint === 'same' ? 'Mismo dispositivo: los dos perfiles serán vinculables entre sí.' : 'Wayfern genera una identidad nueva con el mismo SO.'}
         >
           <Select value={fingerprint} onChange={(e) => setFingerprint(e.target.value as 'new' | 'same')}>
             <option value="new">Nuevo (recomendado)</option>
             <option value="same">Mismo que el origen</option>
           </Select>
         </Field>
-        <Field label="Proxy" hint={proxy === 'same' ? '⚠ Misma IP de salida que el origen.' : undefined}>
+        <Field label="Proxy" hint={proxy === 'same' ? 'Misma IP de salida que el origen.' : undefined}>
           <Select value={proxy} onChange={(e) => setProxy(e.target.value)}>
             <option value="none">Sin proxy</option>
             <option value="same">Mismo que el origen</option>

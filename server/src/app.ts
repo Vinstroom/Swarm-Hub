@@ -13,6 +13,7 @@ import { EventBus } from './lib/events.ts';
 import { SystemMonitor } from './lib/monitor.ts';
 import { HubError, isLoopbackHost } from './lib/util.ts';
 import { registerRoutes } from './routes/api.ts';
+import { ChannelService } from './services/channels.ts';
 import { Launcher } from './services/launcher.ts';
 import { ProfileService } from './services/profiles.ts';
 import { Reconciler } from './services/reconciler.ts';
@@ -31,6 +32,7 @@ export interface Hub {
   tags: TagService;
   profiles: ProfileService;
   sessions: SessionService;
+  channels: ChannelService;
   swarm: SwarmBridge;
   launcher: Launcher;
   reconciler: Reconciler;
@@ -46,10 +48,12 @@ export function createHub(cfg: HubConfig, opts: { engine?: BrowserEngine; db?: D
   const profiles = new ProfileService(db, engine, tags, events);
   const sessions = new SessionService(db, engine, events);
   profiles.stopSession = (id) => sessions.stopProfile(id);
-  const swarm = new SwarmBridge(db, events, { listenUrl: cfg.listenUrl, agentsUrl: cfg.agentsUrl });
+  const channels = new ChannelService(db, events);
+  channels.adoptLegacy();
+  const swarm = new SwarmBridge(db, events, channels, { listenUrl: cfg.listenUrl, agentsUrl: cfg.agentsUrl });
   const launcher = new Launcher({ db, engine, profiles, sessions, settings, monitor, events, swarm });
   const reconciler = new Reconciler(engine, profiles, sessions, events);
-  return { cfg, db, engine, events, monitor, settings, tags, profiles, sessions, swarm, launcher, reconciler };
+  return { cfg, db, engine, events, monitor, settings, tags, profiles, sessions, channels, swarm, launcher, reconciler };
 }
 
 export async function buildServer(hub: Hub): Promise<FastifyInstance> {

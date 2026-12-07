@@ -1,0 +1,318 @@
+/**
+ * Canales: normalización de URLs, agrupación en transmisiones y flujo completo contra Listen/Agents falsos.
+ */
+import { after, before, describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import type { AddressInfo } from 'node:net';
+import WebSocket, { WebSocketServer } from 'ws';
+import type { FastifyInstance } from 'fastify';
+import { buildServer, createHub, type Hub } from '../src/app.ts';
+import { loadConfig } from '../src/config.ts';
+import { openDb } from '../src/db/db.ts';
+import { EventBus } from '../src/lib/events.ts';
+import { sleep } from '../src/lib/util.ts';
+import { BROADCAST_GAP_MS, ChannelService, defaultChannelName, normalizeUrl, platformFor } from '../src/services/channels.ts';
+import { startMockDonut, type MockDonut } from '../dev/mock-donut.ts';
+
+async function waitFor<T>(fn: () => Promise<T | undefined | false> | T | undefined | false, timeoutMs = 10_000): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const v = await fn();
+    if (v) return v;
+    if (Date.now() > deadline) throw new Error('waitFor: timeout');
+    await sleep(50);
+  }
+}
+
+describe('ChannelService (unidad)', () => {
+  test('URLs: normalización, plataforma y nombre por defecto', () => {
+    assert.equal(normalizeUrl('HTTPS://Www.Twitch.tv/Pepe/?utm_source=x#chat'), 'https://www.twitch.tv/Pepe');
+    assert.equal(normalizeUrl('https://radio.example.com/live.mp3?a=1&utm_medium=y'), 'https://radio.example.com/live.mp3?a=1');
+    assert.equal(platformFor('https://www.twitch.tv/pepe'), 'twitch');
+    assert.equal(platformFor('https://youtu.be/abc'), 'youtube');
+    assert.equal(platformFor('https://radio.example.com/live.mp3'), 'stream');
+    assert.equal(platformFor('rtmp://host/app/key'), 'stream');
+    assert.equal(platformFor('https://example.com/en-vivo'), 'web');
+    assert.equal(defaultChannelName('https://www.twitch.tv/pepe'), 'pepe');
+    assert.equal(defaultChannelName('https://www.youtube.com/@canal/live'), 'canal');
+    assert.equal(defaultChannelName('https://radio.example.com/live.mp3'), 'radio.example.com');
+  });
+
+  test('transmisiones: se agrupan por actividad y se cortan tras 15 min sin actividad', () => {
+    const db = openDb(':memory:');
+    const ch = new ChannelService(db, new EventBus());
+    const c = ch.create({ url: 'https://www.twitch.tv/pepe' });
+    const t0 = Date.parse('2026-12-06T20:00:00.000Z');
+    const at = (min: number) => new Date(t0 + min * 60_000).toISOString();
+
+    const b1 = ch.touch(c.id, at(0));
+    assert.equal(ch.touch(c.id, at(10)), b1);
+    assert.equal(ch.touch(c.id, at(24)), b1, 'dentro de 15 min de la última actividad');
+    const b2 = ch.touch(c.id, at(24 + 16));
+    assert.notEqual(b2, b1);
+    // actividad atrasada (backfill) cae en la transmisión que la contiene
+    assert.equal(ch.touch(c.id, at(5)), b1);
+
+    const list = ch.listBroadcasts(c.id, {});
+    assert.equal(list.length, 2);
+    assert.equal(list[0].id, b2);
+    assert.equal(list[1].started_at, at(0));
+    assert.equal(list[1].ended_at, at(24));
+    assert.equal(list[1].live, false, 'datos antiguos y canal sin escuchar: no está en vivo');
+
+    // canal escuchando: la actividad reciente abre una transmisión en vivo, y sweep la cierra
+    ch.setListenState(c.id, 'listening', null, 'st_x');
+    const live = ch.touch(c.id, new Date().toISOString());
+    assert.equal(ch.listBroadcasts(c.id, {})[0].live, true);
+    assert.deepEqual(ch.sweep(Date.now() + BROADCAST_GAP_MS + 1000), [c.id]);
+    assert.equal(ch.listBroadcasts(c.id, {}).find((b) => b.id === live)?.live, false);
+    db.close();
+  });
+});
+
+describe('Canales E2E (Listen y Agents falsos)', () => {
+  let tmp: string;
+  let mock: MockDonut;
+  let hub: Hub;
+  let app: FastifyInstance;
+  let base: string;
+  let listenSrv: http.Server;
+  let agentsSrv: http.Server;
+  let listenWss: WebSocketServer;
+  let agentsWss: WebSocketServer;
+  let listenWs: WebSocket | null = null;
+  let agentsWs: WebSocket | null = null;
+  const listenCalls: Array<{ method: string; url: string; body?: any }> = [];
+  let synced: any = null;
+  const listenTranscripts: any[] = [];
+
+  const api = async <T = any>(method: string, url: string, body?: unknown) => {
+    const res = await fetch(base + url, {
+      method,
+      headers: body !== undefined ? { 'content-type': 'application/json' } : {},
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    const text = await res.text();
+    return { status: res.status, body: (text ? JSON.parse(text) : null) as T };
+  };
+
+  const json = (res: http.ServerResponse, status: number, body: unknown) => {
+    res.writeHead(status, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(body));
+  };
+
+  before(async () => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-hub-channels-'));
+    mock = await startMockDonut({ port: 0, token: 't0k', dataDir: path.join(tmp, 'donut'), browser: 'fake', quiet: true });
+
+    listenSrv = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (c) => (body += c));
+      req.on('end', () => {
+        listenCalls.push({ method: req.method!, url: req.url!, body: body ? JSON.parse(body) : undefined });
+        if (req.url === '/api/v1/streams' && req.method === 'POST') return json(res, 201, { stream_id: 'st_pepe' });
+        if (req.url?.startsWith('/api/v1/streams/st_pepe/transcript')) return json(res, 200, listenTranscripts);
+        if (req.url === '/api/v1/streams/st_pepe') return json(res, 200, { state: 'live', finals: 3, metrics: { bytes: 2048 } });
+        json(res, 200, { ok: true });
+      });
+    });
+    listenWss = new WebSocketServer({ server: listenSrv, path: '/ws' });
+    listenWss.on('connection', (ws) => (listenWs = ws));
+
+    agentsSrv = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (c) => (body += c));
+      req.on('end', () => {
+        if (req.url === '/api/v1/agents/sync' && req.method === 'PUT') {
+          synced = JSON.parse(body);
+          return json(res, 200, synced.personas);
+        }
+        json(res, 200, { ok: true });
+      });
+    });
+    agentsWss = new WebSocketServer({ server: agentsSrv, path: '/ws' });
+    agentsWss.on('connection', (ws) => (agentsWs = ws));
+
+    await new Promise<void>((r) => listenSrv.listen(0, '127.0.0.1', r));
+    await new Promise<void>((r) => agentsSrv.listen(0, '127.0.0.1', r));
+
+    hub = createHub(
+      loadConfig({
+        dbFile: path.join(tmp, 'hub.db'),
+        hubToken: null,
+        donutUrlEnv: mock.url,
+        donutTokenEnv: 't0k',
+        webDist: path.join(tmp, 'no-web'),
+        listenUrl: `http://127.0.0.1:${(listenSrv.address() as AddressInfo).port}`,
+        agentsUrl: `http://127.0.0.1:${(agentsSrv.address() as AddressInfo).port}`,
+      }),
+    );
+    app = await buildServer(hub);
+    hub.swarm.start();
+    base = await app.listen({ host: '127.0.0.1', port: 0 });
+    await waitFor(() => listenWs !== null && agentsWs !== null);
+  });
+
+  after(async () => {
+    hub.swarm.stop();
+    hub.launcher.shutdown();
+    await app.close();
+    hub.db.close();
+    listenWss.close();
+    agentsWss.close();
+    await new Promise<void>((r) => listenSrv.close(() => r()));
+    await new Promise<void>((r) => agentsSrv.close(() => r()));
+    await mock.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  test('crear, escuchar, transcribir, registrar mensajes de la IA y detener', async () => {
+    const lucia = (await api('POST', '/api/v1/profiles', { name: 'Lucía', persona_config: 'Bot - Lucía, curiosa.' })).body;
+    const ramon = (await api('POST', '/api/v1/profiles', { name: 'Ramón', persona_config: 'Bot - Ramón, escéptico.' })).body;
+
+    // crear (nombre deducido de la URL) y evitar duplicados por URL normalizada
+    const created = await api('POST', '/api/v1/channels', { url: 'https://www.twitch.tv/pepe' });
+    assert.equal(created.status, 201);
+    const ch = created.body;
+    assert.equal(ch.name, 'pepe');
+    assert.equal(ch.platform, 'twitch');
+    assert.equal(ch.listen_state, 'idle');
+    assert.equal((await api('POST', '/api/v1/channels', { url: 'https://www.twitch.tv/pepe/' })).status, 409);
+    assert.equal((await api('POST', '/api/v1/channels', { url: 'no-es-una-url' })).status, 400);
+
+    // escuchar con dos perfiles
+    const listening = await api('POST', `/api/v1/channels/${ch.id}/listen`, { profile_ids: [lucia.id, ramon.id] });
+    assert.equal(listening.status, 200, JSON.stringify(listening.body));
+    assert.equal(listening.body.listen_state, 'listening');
+    assert.equal(listening.body.stream_id, 'st_pepe');
+    assert.deepEqual([...listening.body.profile_ids].sort(), [lucia.id, ramon.id].sort());
+    assert.equal(listenCalls.find((c) => c.method === 'POST' && c.url === '/api/v1/streams')?.body.url, 'https://www.twitch.tv/pepe');
+    await waitFor(() => synced?.personas?.length === 2);
+    assert.deepEqual(synced.personas[0].streams, ['st_pepe']);
+
+    // transcripción en vivo por WebSocket de Listen
+    const now = Date.now();
+    const iso = (ms: number) => new Date(now + ms).toISOString();
+    for (const [i, text] of ['hola chicos', 'hoy probamos el parche'].entries()) {
+      listenWs!.send(
+        JSON.stringify({
+          v: 1,
+          type: 'transcript.final',
+          stream_id: 'st_pepe',
+          seq: i + 1,
+          data: { id: `tr_${i}`, text, lang: 'es', wall: { start: iso(i * 5000), end: iso(i * 5000 + 3000) }, confidence: 0.9 },
+        }),
+      );
+    }
+    // mensaje emitido y uno descartado por duplicado
+    agentsWs!.send(
+      JSON.stringify({
+        type: 'agent.output',
+        id: 'out_1',
+        agent_id: lucia.id,
+        stream_id: 'st_pepe',
+        text: '¿El parche ya está en EU?',
+        created_at: iso(6000),
+        trigger: { text: 'hoy probamos el parche' },
+        llm: { model: 'mistral-test' },
+      }),
+    );
+    agentsWs!.send(
+      JSON.stringify({
+        type: 'agent.decision',
+        agent_id: ramon.id,
+        stream_id: 'st_pepe',
+        reason: 'duplicate',
+        text: '¿Ya está en EU el parche?',
+        similar_to: '¿El parche ya está en EU?',
+        by: 'Lucía',
+        at: iso(7000),
+        trigger: 'hoy probamos el parche',
+      }),
+    );
+
+    const broadcasts = await waitFor(async () => {
+      const r = await api<any[]>('GET', `/api/v1/channels/${ch.id}/broadcasts`);
+      const b = r.body[0];
+      return b && b.transcript_count === 2 && b.message_count === 1 && b.discarded_count === 1 ? r.body : undefined;
+    });
+    assert.equal(broadcasts.length, 1);
+    assert.equal(broadcasts[0].live, true);
+
+    const tl = (await api('GET', `/api/v1/channels/${ch.id}/broadcasts/${broadcasts[0].id}`)).body;
+    assert.deepEqual(
+      tl.items.map((i: any) => [i.kind, i.text]),
+      [
+        ['transcript', 'hola chicos'],
+        ['transcript', 'hoy probamos el parche'],
+        ['message', '¿El parche ya está en EU?'],
+        ['message', '¿Ya está en EU el parche?'],
+      ],
+    );
+    assert.equal(tl.items[2].profile_name, 'Lucía');
+    assert.equal(tl.items[3].status, 'discarded');
+    assert.match(tl.items[3].detail, /Parecido a/);
+
+    // logs del perfil: filtrables por canal, descartados solo bajo demanda
+    const lLogs = (await api<any[]>('GET', `/api/v1/profiles/${lucia.id}/logs?channel_id=${ch.id}`)).body;
+    assert.equal(lLogs.length, 1);
+    assert.equal(lLogs[0].channel_name, 'pepe');
+    assert.equal(lLogs[0].broadcast_id, broadcasts[0].id);
+    assert.equal((await api<any[]>('GET', `/api/v1/profiles/${ramon.id}/logs`)).body.length, 0);
+    assert.equal((await api<any[]>('GET', `/api/v1/profiles/${ramon.id}/logs?include_discarded=1`)).body.length, 1);
+    const profiles = (await api('GET', '/api/v1/profiles')).body.items as any[];
+    assert.equal(profiles.find((p) => p.id === ramon.id).log_count, 0, 'log_count solo cuenta lo emitido');
+
+    // estado en vivo de Listen en el detalle
+    const detail = (await api('GET', `/api/v1/channels/${ch.id}`)).body;
+    assert.equal(detail.listen.state, 'live');
+    assert.equal(detail.last_broadcast.id, broadcasts[0].id);
+
+    // detener: libera el stream, cierra la transmisión y quita las personas de Agents
+    const stopped = await api('POST', `/api/v1/channels/${ch.id}/stop`);
+    assert.equal(stopped.body.listen_state, 'idle');
+    assert.ok(listenCalls.some((c) => c.method === 'DELETE' && c.url === '/api/v1/streams/st_pepe'));
+    await waitFor(() => synced?.personas?.length === 0);
+    assert.equal((await api<any[]>('GET', `/api/v1/channels/${ch.id}/broadcasts`)).body[0].live, false);
+
+    // no se puede borrar mientras escucha; detenido sí (los logs se conservan sin canal)
+    assert.equal((await api('DELETE', `/api/v1/channels/${ch.id}`)).status, 204);
+    assert.equal((await api<any[]>('GET', `/api/v1/profiles/${lucia.id}/logs`)).body.length, 1);
+  });
+
+  test('backfill: al escuchar recupera de Listen las frases que faltan', async () => {
+    const ch = (await api('POST', '/api/v1/channels', { url: 'https://www.twitch.tv/pepe', name: 'Pepe' })).body;
+    const t = Date.now() - 60_000;
+    listenTranscripts.push(
+      { id: 'bf_1', seq: 10, text: 'frase perdida uno', lang: 'es', wall_start: new Date(t).toISOString(), wall_end: new Date(t + 2000).toISOString(), confidence: 0.8 },
+      { id: 'bf_2', seq: 11, text: 'frase perdida dos', lang: 'es', wall_start: new Date(t + 3000).toISOString(), wall_end: new Date(t + 5000).toISOString(), confidence: 0.8 },
+    );
+    await api('POST', `/api/v1/channels/${ch.id}/listen`, {});
+    const list = await waitFor(async () => {
+      const r = await api<any[]>('GET', `/api/v1/channels/${ch.id}/broadcasts`);
+      return r.body[0]?.transcript_count === 2 ? r.body : undefined;
+    });
+    assert.equal(list.length, 1);
+    assert.equal((await api('DELETE', `/api/v1/channels/${ch.id}`)).status, 409);
+    await api('POST', `/api/v1/channels/${ch.id}/stop`);
+  });
+
+  test('lotes con escucha quedan registrados como canal', async () => {
+    await api('POST', '/api/v1/profiles', { name: 'Oyente', tags: ['radio'], persona_config: 'Bot - Oyente' });
+    const batch = await api('POST', '/api/v1/batches', {
+      filter: 'radio',
+      target_url: 'https://radio.example.com/live.mp3',
+      swarm: { enabled: true, mode: 'logs_only' },
+    });
+    assert.equal(batch.status, 201, JSON.stringify(batch.body));
+    const chans = (await api<any[]>('GET', '/api/v1/channels')).body;
+    const radio = chans.find((c) => c.url === 'https://radio.example.com/live.mp3');
+    assert.ok(radio);
+    assert.equal(radio.platform, 'stream');
+    await api('POST', `/api/v1/batches/${batch.body.id}/stop-all`, {});
+  });
+});

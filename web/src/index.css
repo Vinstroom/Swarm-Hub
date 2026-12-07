@@ -1,22 +1,65 @@
 @import 'tailwindcss';
 
+/*
+ * Tokens de diseño. Neutros para casi todo, un único color de acento para acciones y selección,
+ * y colores de estado solo para estados (ok, aviso, error, en vivo).
+ */
 @theme {
   --font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, 'Cascadia Code', Consolas, monospace;
+
+  --color-canvas: #0c0c0e;
+  --color-surface: #141417;
+  --color-raised: #1c1c20;
+  --color-hover: #232328;
+  --color-line: #27272c;
+  --color-line-strong: #3a3a41;
+
+  --color-fg: #ededf0;
+  --color-fg-muted: #a7a7b0;
+  --color-fg-subtle: #80808a;
+
+  --color-accent: #6b8afd;
+  --color-accent-hover: #849dff;
+  --color-accent-soft: #1b2242;
+  --color-accent-fg: #0c0c0e;
+
+  --color-ok: #4ade80;
+  --color-ok-soft: #10261a;
+  --color-warn: #fbbf24;
+  --color-warn-soft: #2a2110;
+  --color-danger: #f87171;
+  --color-danger-soft: #2c1414;
+  --color-live: #ef4444;
 }
 
 html,
 body {
-  background: var(--color-zinc-950);
-  color: var(--color-zinc-200);
+  background: var(--color-canvas);
+  color: var(--color-fg);
   color-scheme: dark;
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
 }
 
 ::selection {
-  background: color-mix(in oklab, var(--color-emerald-500) 40%, transparent);
+  background: color-mix(in oklab, var(--color-accent) 40%, transparent);
 }
 
 * {
   scrollbar-width: thin;
-  scrollbar-color: var(--color-zinc-700) transparent;
+  scrollbar-color: var(--color-line-strong) transparent;
+}
+
+@keyframes live-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+.animate-live {
+  animation: live-pulse 1.6s ease-in-out infinite;
 }
