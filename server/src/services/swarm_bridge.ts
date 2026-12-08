@@ -20,6 +20,8 @@ export interface BotLogRow {
   status: 'emitted' | 'discarded';
   reason: string | null;
   detail: string | null;
+  prompt_tokens: number;
+  completion_tokens: number;
   created_at: string;
 }
 
@@ -61,7 +63,7 @@ interface AgentMessage {
   similar_to?: string;
   by?: string;
   trigger?: string | { text?: string };
-  llm?: { model?: string };
+  llm?: { model?: string; prompt_tokens?: number; completion_tokens?: number };
 }
 
 interface ListenMessage {
@@ -622,8 +624,8 @@ export class SwarmBridge {
     const inserted = this.#db
       .prepare(
         `INSERT OR IGNORE INTO profile_bot_logs(id, profile_id, batch_id, stream_id, stream_url, channel_id, broadcast_id, text,
-           trigger_text, delay_ms, model, status, reason, detail, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           trigger_text, delay_ms, model, status, reason, detail, prompt_tokens, completion_tokens, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         logId,
@@ -640,6 +642,8 @@ export class SwarmBridge {
         isOutput ? 'emitted' : 'discarded',
         isOutput ? (wantsChat ? 'chat_pending' : null) : (msg.reason ?? null),
         isOutput ? null : msg.similar_to ? `Parecido a: «${msg.similar_to}»${msg.by ? ` (${msg.by})` : ''}` : null,
+        msg.llm?.prompt_tokens ?? 0,
+        msg.llm?.completion_tokens ?? 0,
         new Date(Date.parse(createdAt) || Date.now()).toISOString(),
       );
 

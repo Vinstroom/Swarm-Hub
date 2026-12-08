@@ -5,7 +5,7 @@ import type { Hub } from '../app.ts';
 import { parseFilter, resolveFilter } from '../filter/filter.ts';
 import { gatewayUrls } from '../gateway/cdp.ts';
 import { HubError, notFound } from '../lib/util.ts';
-import { BroadcastListQuery, ChannelCreateInput, ChannelUpdateInput, LogListQuery } from '../services/channels.ts';
+import { BroadcastListQuery, ChannelCreateInput, ChannelUpdateInput, LogListQuery, UsageQuery } from '../services/channels.ts';
 import { BatchCreateInput, LaunchInput } from '../services/launcher.ts';
 import {
   ProfileBulkInput,
@@ -157,6 +157,11 @@ export function registerRoutes(app: FastifyInstance, hub: Hub) {
     const { id } = IdParams.parse(req.params);
     profiles.get(id);
     return channels.listProfileLogs(id, LogListQuery.parse(req.query));
+  });
+  app.get('/api/v1/profiles/:id/usage', async (req) => {
+    const { id } = IdParams.parse(req.params);
+    profiles.get(id);
+    return channels.profileUsage(id, UsageQuery.parse(req.query));
   });
   app.delete('/api/v1/profiles/:id/logs', async (req, reply) => {
     const { id } = IdParams.parse(req.params);

@@ -2,8 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, NavLink, Route, Routes, useNavigate, useParams } from 'react-router';
 import { ArrowLeft, ArrowUpRight, CopyPlus, MessageSquareText, Play, Square, Trash2, Users } from 'lucide-react';
-import { api, ApiError, type BotLog, type Channel, type Os, type PersonaFormat, type Profile } from '../lib/api.ts';
-import { dayLabel, timeLabel, whenLabel } from '../lib/format.ts';
+import { api, ApiError, type BotLog, type Channel, type Os, type PersonaFormat, type Profile, type ProfileUsage } from '../lib/api.ts';
+import { dayLabel, plural, timeLabel, tokenCount, tokenLabel, whenLabel } from '../lib/format.ts';
 import { PlatformIcon } from '../components/channel.tsx';
 import { CloneDialog } from '../components/CloneDialog.tsx';
 import { useDialogs } from '../components/dialogs.tsx';
@@ -195,6 +195,16 @@ function Activity({ profile }: { profile: Profile }) {
     refetchInterval: 10_000,
   });
 
+  // Mismos filtros que los mensajes: gasto total del periodo aunque haya más de 500 mensajes.
+  const usageQs = new URLSearchParams();
+  if (channelId) usageQs.set('channel_id', channelId);
+  if (from) usageQs.set('from', from);
+  const usageQ = useQuery({
+    queryKey: ['profile-usage', profile.id, usageQs.toString()],
+    queryFn: () => api.get<ProfileUsage>(`/profiles/${profile.id}/usage?${usageQs}`),
+    refetchInterval: 10_000,
+  });
+
   const clear = useMutation({
     mutationFn: () => api.del(`/profiles/${profile.id}/logs`),
     onSettled: () => {
@@ -213,7 +223,11 @@ function Activity({ profile }: { profile: Profile }) {
       const key = l.broadcast_id ?? `${l.channel_id ?? l.stream_url ?? 'sin-canal'}:${dayLabel(l.created_at)}`;
       map.set(key, [...(map.get(key) ?? []), l]);
     }
-    return [...map.entries()].map(([key, items]) => ({ key, items: items.reverse() }));
+    return [...map.entries()].map(([key, items]) => ({
+      key,
+      items: items.reverse(),
+      tokens: items.reduce((acc, l) => acc + l.prompt_tokens + l.completion_tokens, 0),
+    }));
   }, [logs]);
 
   return (
@@ -284,6 +298,16 @@ function Activity({ profile }: { profile: Profile }) {
 
       <ErrorBox error={clear.error} />
 
+      {usageQ.data && (usageQ.data.total.messages > 0 || usageQ.data.total.total_tokens > 0) && (
+        <p className="text-sm text-fg-muted">
+          {PERIODS.find((x) => x.value === period)?.label ?? 'Periodo'}:{' '}
+          <span className="text-fg">{plural(usageQ.data.total.messages, 'mensaje generado', 'mensajes generados')}</span>
+          {' · '}
+          <span className="text-fg">{tokenLabel(usageQ.data.total.total_tokens)}</span>
+          {usageQ.data.total.discarded ? ` (+${plural(usageQ.data.total.discarded, 'descartado', 'descartados')})` : ''}
+        </p>
+      )}
+
       {logsQ.isLoading ? (
         <LoadingRows rows={3} label="Cargando mensajes…" />
       ) : logsQ.error && !logsQ.data ? (
@@ -300,7 +324,7 @@ function Activity({ profile }: { profile: Profile }) {
         )
       ) : (
         <div className="grid gap-8">
-          {groups.map(({ key, items }) => {
+          {groups.map(({ key, items, tokens }) => {
             const first = items[0];
             const head = first.broadcast_started_at ?? first.created_at;
             return (
@@ -310,6 +334,11 @@ function Activity({ profile }: { profile: Profile }) {
                     {first.channel_platform && <PlatformIcon platform={first.channel_platform} className="h-4 w-4 text-fg-muted" />}
                     {first.channel_name ?? 'Sin canal'}
                     <span className="font-normal text-fg-subtle">· {whenLabel(head)}</span>
+                    {tokens > 0 && (
+                      <span className="font-normal text-fg-subtle tabular-nums" title="Tokens gastados en esta transmisión (prompt + respuesta)">
+                        · {tokenCount(tokens)} tokens
+                      </span>
+                    )}
                   </h2>
                   {first.channel_id && first.broadcast_id && (
                     <Link to={`/canales/${first.channel_id}/transmisiones/${first.broadcast_id}`} className="inline-flex items-center gap-0.5 text-xs text-accent hover:underline">
@@ -364,6 +393,11 @@ function LogEntry({ l }: { l: BotLog }) {
             <span>Pensaba decirlo{l.delay_ms ? ` a los ${Math.round(l.delay_ms / 1000)} s` : ''}</span>
           )}
           {l.model && <span className="font-mono">{l.model}</span>}
+          {l.prompt_tokens + l.completion_tokens > 0 && (
+            <span className="tabular-nums" title={`Prompt: ${l.prompt_tokens.toLocaleString('es')} · Respuesta: ${l.completion_tokens.toLocaleString('es')}`}>
+              {tokenCount(l.prompt_tokens + l.completion_tokens)} tokens
+            </span>
+          )}
           {l.channel_id && l.broadcast_id && (
             <Link
               to={`/canales/${l.channel_id}/transmisiones/${l.broadcast_id}?t=${encodeURIComponent(l.created_at)}`}

@@ -18,13 +18,14 @@ Arquitectura y decisiones: [`docs/architecture.md`](docs/architecture.md).
   cada mensaje generado se escribe y se envía en el chat del streamer desde la sesión de ese mismo perfil; la cuenta
   debe haber iniciado sesión y tener permiso para chatear. El estado del envío queda registrado y los fallos son visibles.
   Cada transmisión (bloque continuo de audio; se corta tras 15 min sin actividad) queda guardada por día con su
-  transcripción y los mensajes de la IA. Se puede buscar, copiar y descargar en `.txt`.
+  transcripción y los mensajes de la IA. Se puede buscar, copiar y descargar en `.txt`, y ver cuántos perfiles
+  participaron y cuánto gastó cada uno en tokens de la IA.
   Cada canal tiene un texto **«Sobre este canal»** (quién lo lleva, de qué habla, cómo es su comunidad…) que la IA lee
   como trasfondo antes de participar, y una **frecuencia** (poca / normal / mucha) que fija cada cuánto escribe cada
   perfil: normal = entre 6 y 15 min. Ambos se aplican en caliente aunque el canal esté escuchando.
 - **Perfiles**: lista con filtros por tags. La ficha de cada perfil muestra su **Actividad** (mensajes generados,
-  resultado del envío al chat y enlace al minuto exacto de la transcripción), su **Personalidad** (el system prompt) y
-  sus **Ajustes** de navegador.
+  resultado del envío al chat, enlace al minuto exacto de la transcripción y el gasto de tokens de cada mensaje,
+  de cada transmisión y del periodo), su **Personalidad** (el system prompt) y sus **Ajustes** de navegador.
 - **Navegadores**: lanzamiento escalonado en lote y lista de navegadores abiertos con su endpoint CDP. Los lotes se
   llaman `canal · fecha · código`. **Regla del sistema: todo navegador abierto en la URL de un canal tiene que tener ese
   canal escuchándose** para que lo que pasa en el directo llegue a los modelos. Al lanzar un lote con URL (de un canal

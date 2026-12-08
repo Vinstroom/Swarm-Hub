@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, NavLink, Route, Routes, useNavigate, useParams } from 'react-router';
 import { ArrowLeft, AudioLines, ChevronRight, ExternalLink, MonitorPlay, Play, ShieldCheck, Square, Trash2, TriangleAlert } from 'lucide-react';
 import { api, ApiError, type Broadcast, type Channel, type Frequency, type SwarmStatus } from '../lib/api.ts';
-import { dayLabel, durationLabel, plural, timeLabel } from '../lib/format.ts';
+import { dayLabel, durationLabel, plural, timeLabel, tokenCount } from '../lib/format.ts';
 import { CONTEXT_EXAMPLE, CONTEXT_MAX_CHARS, ChannelStatus, FREQUENCY_OPTIONS, LANGUAGES, PLATFORM_LABEL, PlatformIcon } from '../components/channel.tsx';
 import { useDialogs } from '../components/dialogs.tsx';
 import { ProfilePicker } from '../components/ProfilePicker.tsx';
@@ -262,6 +262,12 @@ function BroadcastList({ channel, onStart }: { channel: Channel; onStart: () => 
                       {plural(b.message_count ?? 0, 'mensaje de la IA', 'mensajes de la IA')}
                       {b.discarded_count ? ` · ${b.discarded_count} descartados` : ''}
                     </div>
+                    {(b.profile_count ?? 0) > 0 && (
+                      <div className="text-xs text-fg-subtle">
+                        {plural(b.profile_count ?? 0, 'perfil', 'perfiles')}
+                        {b.total_tokens ? ` · ${tokenCount(b.total_tokens)} tokens` : ''}
+                      </div>
+                    )}
                   </div>
                   <ChevronRight className="h-4 w-4 shrink-0 text-fg-subtle" aria-hidden />
                 </Link>

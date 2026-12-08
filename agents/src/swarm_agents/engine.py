@@ -225,6 +225,7 @@ class Engine:
             ctx = self.context_for(ev.stream_id)
             retry_hit, draft, completion, text = None, None, None, None
             attempts = 0
+            spent = {"prompt_tokens": 0, "completion_tokens": 0}
             for attempts in (1, 2):
                 messages = build_messages(
                     p, ev, ctx, self.dedup, retry=retry_hit, draft=draft,
@@ -234,6 +235,8 @@ class Engine:
                     completion = await self.llm.complete(self.s.model, messages, **self.sampling_params(p))
                 st.prompt_tokens += completion.prompt_tokens
                 st.completion_tokens += completion.completion_tokens
+                spent["prompt_tokens"] += completion.prompt_tokens
+                spent["completion_tokens"] += completion.completion_tokens
                 text = clean_output(completion.text, p)
                 if text is not None:
                     text = apply_style(
@@ -246,7 +249,7 @@ class Engine:
                 if hit is None:
                     break
                 if attempts == 2:
-                    return await self._finish(p, ev, d, "duplicate", {"text": text, "similar_to": hit.similar_to, "by": hit.by, "rule": hit.reason, "score": round(hit.score, 2)})
+                    return await self._finish(p, ev, d, "duplicate", {"text": text, "similar_to": hit.similar_to, "by": hit.by, "rule": hit.reason, "score": round(hit.score, 2), "llm": {"model": completion.model, **spent}})
                 retry_hit, draft = hit, text
 
             assert text is not None and completion is not None
@@ -266,7 +269,7 @@ class Engine:
                 "deliver_at": iso(created + timedelta(milliseconds=delay)),
                 "trigger": {"seq": ev.seq, "kind": ev.kind, "source": ev.source, "text": ev.text[:300]},
                 "decision": {"p": round(d.p or 0, 3), "roll": round(d.roll or 0, 3), "mentioned": d.mentioned, "attempts": attempts},
-                "llm": {"model": completion.model, "latency_ms": completion.latency_ms, "prompt_tokens": completion.prompt_tokens, "completion_tokens": completion.completion_tokens},
+                "llm": {"model": completion.model, "latency_ms": completion.latency_ms, **spent},
             }
             self.limiter.commit(d.reservation)
             self.dedup.add(text, p.id, p.display_name)

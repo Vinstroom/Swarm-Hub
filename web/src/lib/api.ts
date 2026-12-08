@@ -227,6 +227,8 @@ export interface BotLog {
   status: 'emitted' | 'discarded';
   reason: string | null;
   detail: string | null;
+  prompt_tokens: number;
+  completion_tokens: number;
   created_at: string;
 }
 
@@ -242,6 +244,11 @@ export interface Broadcast {
   ended_at: string | null;
   live: boolean;
   duration_ms: number;
+  /** Perfiles que generaron mensajes en esta emisión y tokens gastados entre todos. */
+  profile_count?: number;
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  total_tokens?: number;
   transcript_count?: number;
   message_count?: number;
   discarded_count?: number;
@@ -297,14 +304,46 @@ export interface MessageItem {
   detail: string | null;
   model: string | null;
   delay_ms: number | null;
+  prompt_tokens: number;
+  completion_tokens: number;
   created_at: string;
 }
 
 export type TimelineItem = TranscriptItem | MessageItem;
 
+/** Gasto de un perfil dentro de una emisión. */
+export interface BroadcastProfileUsage {
+  profile_id: string;
+  profile_name: string | null;
+  messages: number;
+  discarded: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+}
+
 export interface Timeline {
   broadcast: Broadcast;
   items: TimelineItem[];
+  usage: BroadcastProfileUsage[];
+}
+
+/** Gasto de tokens de un perfil agregado por transmisión. */
+export interface ProfileUsageBroadcast {
+  broadcast_id: string | null;
+  channel_id: string | null;
+  channel_name: string | null;
+  channel_platform: Platform | null;
+  started_at: string;
+  messages: number;
+  discarded: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+}
+
+export interface ProfileUsage {
+  total: { messages: number; discarded: number; prompt_tokens: number; completion_tokens: number; total_tokens: number };
+  broadcasts: ProfileUsageBroadcast[];
 }
 
 export interface SwarmStatus {

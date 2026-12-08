@@ -57,6 +57,13 @@ export const BroadcastListQuery = z.object({
   limit: z.coerce.number().int().min(1).max(500).optional(),
 });
 
+/** Filtros del gasto de tokens de un perfil (agregado por transmisión). */
+export const UsageQuery = z.object({
+  channel_id: z.string().optional(),
+  from: z.string().datetime().optional(),
+  to: z.string().datetime().optional(),
+});
+
 export const LogListQuery = z.object({
   channel_id: z.string().optional(),
   broadcast_id: z.string().optional(),
@@ -444,6 +451,15 @@ export class ChannelService {
 
   #broadcastDto(b: BroadcastRow & { transcript_count?: number; message_count?: number; discarded_count?: number }) {
     const live = !b.closed;
+    // Cuántos perfiles participaron en la emisión y cuánto gastaron entre todos (los descartados también costaron).
+    const usage = this.#db
+      .prepare(
+        `SELECT count(DISTINCT l.profile_id) AS profile_count,
+                coalesce(sum(l.prompt_tokens), 0) AS prompt_tokens,
+                coalesce(sum(l.completion_tokens), 0) AS completion_tokens
+           FROM profile_bot_logs l WHERE l.broadcast_id = ?`,
+      )
+      .get(b.id) as { profile_count: number; prompt_tokens: number; completion_tokens: number };
     return {
       id: b.id,
       channel_id: b.channel_id,
@@ -452,6 +468,10 @@ export class ChannelService {
       ended_at: live ? null : b.last_activity_at,
       live,
       duration_ms: Date.parse(b.last_activity_at) - Date.parse(b.started_at),
+      profile_count: usage.profile_count,
+      prompt_tokens: usage.prompt_tokens,
+      completion_tokens: usage.completion_tokens,
+      total_tokens: usage.prompt_tokens + usage.completion_tokens,
       ...(b.transcript_count !== undefined
         ? { transcript_count: b.transcript_count, message_count: b.message_count, discarded_count: b.discarded_count }
         : {}),
@@ -490,7 +510,7 @@ export class ChannelService {
     const logs = this.#db
       .prepare(
         `SELECT l.id, l.profile_id, p.name AS profile_name, l.text, l.trigger_text, l.status, l.reason, l.detail, l.model,
-                l.delay_ms, l.created_at
+                l.delay_ms, l.prompt_tokens, l.completion_tokens, l.created_at
            FROM profile_bot_logs l LEFT JOIN profiles p ON p.id = l.profile_id
           WHERE l.broadcast_id = ? ORDER BY l.created_at`,
       )
@@ -499,7 +519,89 @@ export class ChannelService {
       ...transcripts.map((t) => ({ kind: 'transcript' as const, at: t.wall_start, ...t })),
       ...logs.map((l) => ({ kind: 'message' as const, at: l.created_at as string, ...l })),
     ].sort((a, b2) => (a.at < b2.at ? -1 : a.at > b2.at ? 1 : 0));
-    return { broadcast: this.#broadcastDto(b), items };
+    return { broadcast: this.#broadcastDto(b), items, usage: this.#broadcastUsage(broadcastId) };
+  }
+
+  /** Desglose por perfil de una emisión: mensajes, descartes y gasto de tokens. */
+  #broadcastUsage(broadcastId: string) {
+    return this.#db
+      .prepare(
+        `SELECT l.profile_id, p.name AS profile_name,
+                sum(CASE WHEN l.status = 'emitted' THEN 1 ELSE 0 END) AS messages,
+                sum(CASE WHEN l.status <> 'emitted' THEN 1 ELSE 0 END) AS discarded,
+                coalesce(sum(l.prompt_tokens), 0) AS prompt_tokens,
+                coalesce(sum(l.completion_tokens), 0) AS completion_tokens
+           FROM profile_bot_logs l LEFT JOIN profiles p ON p.id = l.profile_id
+          WHERE l.broadcast_id = ?
+          GROUP BY l.profile_id
+          ORDER BY sum(l.prompt_tokens + l.completion_tokens) DESC, messages DESC`,
+      )
+      .all(broadcastId) as Array<{
+      profile_id: string;
+      profile_name: string | null;
+      messages: number;
+      discarded: number;
+      prompt_tokens: number;
+      completion_tokens: number;
+    }>;
+  }
+
+  /** Gasto de tokens de un perfil, agregado por transmisión (y total del periodo filtrado). */
+  profileUsage(profileId: string, q: z.infer<typeof UsageQuery>) {
+    const rows = this.#db
+      .prepare(
+        `SELECT l.broadcast_id, l.channel_id, c.name AS channel_name, c.platform AS channel_platform,
+                b.started_at AS broadcast_started_at, min(l.created_at) AS first_at,
+                sum(CASE WHEN l.status = 'emitted' THEN 1 ELSE 0 END) AS messages,
+                sum(CASE WHEN l.status <> 'emitted' THEN 1 ELSE 0 END) AS discarded,
+                coalesce(sum(l.prompt_tokens), 0) AS prompt_tokens,
+                coalesce(sum(l.completion_tokens), 0) AS completion_tokens
+           FROM profile_bot_logs l
+           LEFT JOIN channels c ON c.id = l.channel_id
+           LEFT JOIN channel_broadcasts b ON b.id = l.broadcast_id
+          WHERE l.profile_id = ?
+            AND (? IS NULL OR l.channel_id = ?)
+            AND (? IS NULL OR l.created_at >= ?)
+            AND (? IS NULL OR l.created_at <= ?)
+          GROUP BY l.broadcast_id, l.channel_id
+          ORDER BY coalesce(b.started_at, min(l.created_at)) DESC`,
+      )
+      .all(profileId, q.channel_id ?? null, q.channel_id ?? null, q.from ?? null, q.from ?? null, q.to ?? null, q.to ?? null) as Array<{
+      broadcast_id: string | null;
+      channel_id: string | null;
+      channel_name: string | null;
+      channel_platform: string | null;
+      broadcast_started_at: string | null;
+      first_at: string;
+      messages: number;
+      discarded: number;
+      prompt_tokens: number;
+      completion_tokens: number;
+    }>;
+    const sum = (k: 'prompt_tokens' | 'completion_tokens' | 'messages' | 'discarded') => rows.reduce((acc, r) => acc + r[k], 0);
+    const prompt_tokens = sum('prompt_tokens');
+    const completion_tokens = sum('completion_tokens');
+    return {
+      total: {
+        messages: sum('messages'),
+        discarded: sum('discarded'),
+        prompt_tokens,
+        completion_tokens,
+        total_tokens: prompt_tokens + completion_tokens,
+      },
+      broadcasts: rows.map((r) => ({
+        broadcast_id: r.broadcast_id,
+        channel_id: r.channel_id,
+        channel_name: r.channel_name,
+        channel_platform: r.channel_platform,
+        started_at: r.broadcast_started_at ?? r.first_at,
+        messages: r.messages,
+        discarded: r.discarded,
+        prompt_tokens: r.prompt_tokens,
+        completion_tokens: r.completion_tokens,
+        total_tokens: r.prompt_tokens + r.completion_tokens,
+      })),
+    };
   }
 
   // ----- ingesta -------------------------------------------------------------

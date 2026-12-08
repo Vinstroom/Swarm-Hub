@@ -36,3 +36,14 @@ export function durationLabel(ms: number): string {
 export function plural(n: number, one: string, many: string): string {
   return `${n.toLocaleString('es')} ${n === 1 ? one : many}`;
 }
+
+/** 9.999 → \"10 mil\", 1.234.567 → \"1,2 M\". Abrevia para que el gasto de tokens quepa en una línea. */
+export function tokenCount(n: number): string {
+  if (n < 10_000) return n.toLocaleString('es');
+  return new Intl.NumberFormat('es', { notation: 'compact', maximumFractionDigits: 1 }).format(n);
+}
+
+/** \"45.678 tokens\" o \"1,2 M tokens\". */
+export function tokenLabel(n: number): string {
+  return `${tokenCount(n)} tokens`;
+}

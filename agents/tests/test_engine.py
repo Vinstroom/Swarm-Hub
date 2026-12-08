@@ -254,6 +254,7 @@ def test_duplicado_reintenta_y_luego_calla_liberando_la_reserva():
     assert len(outputs) == 1
     dup = [d for d in decisions if d["reason"] == "duplicate"]
     assert len(dup) == 1 and dup[0]["rule"] == "exact"
+    assert dup[0]["llm"] == {"model": "m", "prompt_tokens": 20, "completion_tokens": 10}, "el gasto suma los dos intentos"
     assert "se parecía demasiado" in llm.calls[-1][-1]["content"], "el reintento explica el motivo"
     assert eng.limiter.used() == 1, "la reserva del duplicado se liberó"
 
@@ -281,6 +282,7 @@ def test_payload_de_salida_y_delay():
     out, eng = asyncio.run(go())
     assert set(out) >= {"agent_id", "text", "delay_ms", "display_name", "stream_id", "created_at", "deliver_at", "trigger", "llm"}
     assert out["agent_id"] == "lucia" and out["display_name"] == "Bot - Lucía"
+    assert out["llm"]["prompt_tokens"] == 10 and out["llm"]["completion_tokens"] == 5
     assert 500 <= out["delay_ms"] <= 45_000
     p = eng.personas["lucia"]
     short = [eng.delay_ms(p, "ok", 0) for _ in range(300)]

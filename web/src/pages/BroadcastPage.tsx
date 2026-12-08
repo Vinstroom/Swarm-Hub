@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { ArrowDown, ArrowLeft, ChevronLeft, ChevronRight, Copy, Download, MessageSquareText, Search } from 'lucide-react';
 import { api, type Broadcast, type MessageItem, type Timeline, type TimelineItem } from '../lib/api.ts';
-import { dayLabel, durationLabel, plural, timeLabel } from '../lib/format.ts';
+import { dayLabel, durationLabel, plural, timeLabel, tokenLabel } from '../lib/format.ts';
 import { useChannel } from './ChannelDetailPage.tsx';
 import { Button, Checkbox, Empty, ErrorState, Input, LoadingPage, Segmented, Status, cx, useTitle } from '../components/ui.tsx';
 
@@ -164,6 +164,12 @@ export function BroadcastPage() {
                 {durationLabel(b.duration_ms)} · {plural(counts.transcript, 'frase', 'frases')} · {plural(counts.messages, 'mensaje de la IA', 'mensajes de la IA')}
                 {counts.discarded ? ` · ${counts.discarded} descartados` : ''}
               </p>
+              {(b.profile_count ?? 0) > 0 && (
+                <p className="mt-0.5 text-sm text-fg-muted">
+                  {plural(b.profile_count ?? 0, 'perfil participó', 'perfiles participaron')}
+                  {b.total_tokens ? ` · ${tokenLabel(b.total_tokens)} en total` : ''}
+                </p>
+              )}
             </div>
             <div className="flex items-center gap-1">
               {older ? (
@@ -249,6 +255,31 @@ export function BroadcastPage() {
             </ol>
           )}
           <div ref={endRef} />
+
+          {(tl.data?.usage?.length ?? 0) > 0 && (
+            <section className="mt-10">
+              <h2 className="mb-2 text-xs font-semibold tracking-wide text-fg-subtle uppercase">Perfiles en esta emisión</h2>
+              <ul className="divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface">
+                {tl.data!.usage.map((u) => (
+                  <li key={u.profile_id} className="flex flex-wrap items-baseline gap-x-4 gap-y-1 px-5 py-3 text-sm">
+                    <Link to={`/perfiles/${u.profile_id}`} className="font-medium text-fg hover:text-accent">
+                      {u.profile_name ?? 'Perfil eliminado'}
+                    </Link>
+                    <span className="text-fg-muted">
+                      {plural(u.messages, 'mensaje', 'mensajes')}
+                      {u.discarded ? ` · ${u.discarded} descartados` : ''}
+                    </span>
+                    <span
+                      className="ml-auto text-fg-subtle tabular-nums"
+                      title={`Prompt: ${u.prompt_tokens.toLocaleString('es')} · Respuesta: ${u.completion_tokens.toLocaleString('es')}`}
+                    >
+                      {tokenLabel(u.prompt_tokens + u.completion_tokens)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
 
           {b.live && !atBottom && (
             <div className="pointer-events-none fixed inset-x-0 bottom-6 z-30 flex justify-center md:pl-60">

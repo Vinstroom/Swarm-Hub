@@ -247,7 +247,7 @@ describe('Canales E2E (Listen y Agents falsos)', () => {
         text: '¿El parche ya está en EU?',
         created_at: iso(6000),
         trigger: { text: 'hoy probamos el parche' },
-        llm: { model: 'mistral-test' },
+        llm: { model: 'mistral-test', prompt_tokens: 100, completion_tokens: 20 },
       }),
     );
     agentsWs!.send(
@@ -261,6 +261,7 @@ describe('Canales E2E (Listen y Agents falsos)', () => {
         by: 'Lucía',
         at: iso(7000),
         trigger: 'hoy probamos el parche',
+        llm: { model: 'mistral-test', prompt_tokens: 80, completion_tokens: 15 },
       }),
     );
 
@@ -271,6 +272,9 @@ describe('Canales E2E (Listen y Agents falsos)', () => {
     });
     assert.equal(broadcasts.length, 1);
     assert.equal(broadcasts[0].live, true);
+    // gasto de la emisión: dos perfiles participaron (uno solo con un descarte) y 215 tokens en total
+    assert.equal(broadcasts[0].profile_count, 2);
+    assert.equal(broadcasts[0].total_tokens, 215);
 
     const tl = (await api('GET', `/api/v1/channels/${ch.id}/broadcasts/${broadcasts[0].id}`)).body;
     assert.deepEqual(
@@ -285,12 +289,37 @@ describe('Canales E2E (Listen y Agents falsos)', () => {
     assert.equal(tl.items[2].profile_name, 'Lucía');
     assert.equal(tl.items[3].status, 'discarded');
     assert.match(tl.items[3].detail, /Parecido a/);
+    // desglose por perfil: Lucía gastó más, Ramón solo tiene el descarte
+    assert.deepEqual(
+      tl.usage.map((u: any) => [u.profile_name, u.messages, u.discarded, u.prompt_tokens + u.completion_tokens]),
+      [
+        ['Lucía', 1, 0, 120],
+        ['Ramón', 0, 1, 95],
+      ],
+    );
 
     // logs del perfil: filtrables por canal, descartados solo bajo demanda
     const lLogs = (await api<any[]>('GET', `/api/v1/profiles/${lucia.id}/logs?channel_id=${ch.id}`)).body;
     assert.equal(lLogs.length, 1);
     assert.equal(lLogs[0].channel_name, 'pepe');
     assert.equal(lLogs[0].broadcast_id, broadcasts[0].id);
+    assert.equal(lLogs[0].prompt_tokens, 100);
+    assert.equal(lLogs[0].completion_tokens, 20);
+    // gasto agregado del perfil: total del periodo y por transmisión, con los descartes incluidos en el gasto
+    const lUsage = (await api<any>('GET', `/api/v1/profiles/${lucia.id}/usage?channel_id=${ch.id}`)).body;
+    assert.deepEqual(
+      { ...lUsage.total },
+      { messages: 1, discarded: 0, prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 },
+    );
+    assert.equal(lUsage.broadcasts.length, 1);
+    assert.equal(lUsage.broadcasts[0].broadcast_id, broadcasts[0].id);
+    assert.equal(lUsage.broadcasts[0].channel_name, 'pepe');
+    assert.equal(lUsage.broadcasts[0].total_tokens, 120);
+    const rUsage = (await api<any>('GET', `/api/v1/profiles/${ramon.id}/usage`)).body;
+    assert.deepEqual(
+      { ...rUsage.total },
+      { messages: 0, discarded: 1, prompt_tokens: 80, completion_tokens: 15, total_tokens: 95 },
+    );
     assert.equal((await api<any[]>('GET', `/api/v1/profiles/${ramon.id}/logs`)).body.length, 0);
     assert.equal((await api<any[]>('GET', `/api/v1/profiles/${ramon.id}/logs?include_discarded=1`)).body.length, 1);
     const profiles = (await api('GET', '/api/v1/profiles')).body.items as any[];
