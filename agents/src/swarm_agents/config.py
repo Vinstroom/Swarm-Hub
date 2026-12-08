@@ -39,6 +39,10 @@ class Settings:
     # perfil lo marcan sus propios cooldowns (el Hub los fija por canal); esto es solo la red de seguridad.
     global_rpm: int = 3
     max_responders_per_event: int = 2
+    # Espera tras entrar un agente antes de poder responder, al azar entre 0 y este valor (y nunca más que su cooldown
+    # mínimo). Escalona la entrada de varios agentes a la vez sin dejar a ninguno callado minutos: el ritmo entre mensajes
+    # lo marca el cooldown, no esta espera.
+    start_delay_max_s: float = 25.0
     pile_on_window_s: float = 8.0
     pile_on_factor: float = 0.5
     min_trigger_words: int = 3

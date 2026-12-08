@@ -361,7 +361,7 @@ describe('Canales E2E (Listen y Agents falsos)', () => {
     assert.equal(call.body.session_id, session.session_id);
     assert.equal(call.body.text, 'este mensaje va al chat');
     assert.equal(call.body.target_selector, 'div.editor-input[contenteditable="true"], [data-testid="chat-input"], #message-input');
-    assert.equal(call.body.url_match, 'kick.com');
+    assert.equal(call.body.url_match, 'kick.com/canal');
     assert.equal(call.body.press_enter, true);
     await waitFor(async () => {
       const logs = (await api<any[]>('GET', `/api/v1/profiles/${p.id}/logs`)).body;
@@ -402,6 +402,40 @@ describe('Canales E2E (Listen y Agents falsos)', () => {
     assert.equal(res2.body.listen_state, 'listening');
     assert.match(res2.body.browsers_error, /Asigna perfiles/);
     await api('POST', `/api/v1/channels/${ch2.id}/stop`, {});
+  });
+
+  test('un navegador ya abierto en el canal envía aunque no sea el lote asociado al canal', async () => {
+    const p = (await api('POST', '/api/v1/profiles', { name: 'Tomi prueba', persona_config: 'Bot - Tomi' })).body;
+    await waitFor(async () => (await api('GET', `/api/v1/profiles/${p.id}`)).body.donut_id);
+    const ch = (await api('POST', '/api/v1/channels', { url: 'https://kick.com/0800taco', profile_ids: [p.id] })).body;
+
+    const launched = await api('POST', `/api/v1/profiles/${p.id}/launch`, { url: ch.url });
+    assert.equal(launched.status, 201);
+    await hub.guard.tick();
+    const listening = (await api('GET', `/api/v1/channels/${ch.id}`)).body;
+    assert.equal(listening.listen_state, 'listening');
+    assert.equal(listening.browser_batch_id, null, 'reproduce una apertura manual recogida por ListenGuard');
+
+    agentsWs!.send(
+      JSON.stringify({
+        type: 'agent.output',
+        id: 'out_chat_manual',
+        agent_id: p.id,
+        stream_id: listening.stream_id,
+        text: 'mensaje desde el navegador ya abierto',
+        delay_ms: 0,
+      }),
+    );
+    const call = await waitFor(() => workerCalls.find((c) => c.body.id === 'chat:out_chat_manual'));
+    assert.equal(call.body.session_id, launched.body.session_id);
+    assert.equal(call.body.url_match, 'kick.com/0800taco');
+    await waitFor(async () => {
+      const logs = (await api<any[]>('GET', `/api/v1/profiles/${p.id}/logs`)).body;
+      return logs.find((l) => l.id === 'out_chat_manual')?.reason === 'chat_sent';
+    });
+
+    await api('POST', `/api/v1/channels/${ch.id}/stop`, {});
+    await api('POST', `/api/v1/profiles/${p.id}/stop`, {});
   });
 
   test('los lotes se nombran «canal · fecha · código» y el canal aporta la URL', async () => {

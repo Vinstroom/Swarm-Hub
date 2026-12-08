@@ -50,6 +50,10 @@ before(async () => {
     donutUrlEnv: mock.url,
     donutTokenEnv: 't0k',
     webDist: path.join(tmp, 'no-web'),
+    // Sin servicios externos: este Hub de prueba no debe hablar con tu Listen/Agents/Worker reales.
+    listenUrl: null,
+    agentsUrl: null,
+    workerUrl: null,
   });
   hub = createHub(cfg);
   app = await buildServer(hub);
@@ -399,6 +403,7 @@ describe('Swarm Hub E2E (mock Donut)', () => {
       donutTokenEnv: 't0k',
       listenUrl: `http://127.0.0.1:${listenPort}`,
       agentsUrl: `http://127.0.0.1:${agentsPort}`,
+      workerUrl: null,
     });
     const swarmHub = createHub(swarmCfg);
     const swarmApp = await buildServer(swarmHub);

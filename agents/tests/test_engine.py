@@ -222,7 +222,21 @@ def test_arranque_escalonado():
     eng, _, _, clock = make_engine([])
     eng.set_personas([persona(f"A{i}", cooldown_min_s=45, cooldown_max_s=90) for i in range(8)], stagger=True)
     remaining = [st.cooldown_until - clock() for st in eng.state.values()]
-    assert all(0 <= r <= 45 for r in remaining) and len({round(r) for r in remaining}) > 3
+    assert all(0 <= r <= 25 for r in remaining) and len({round(r) for r in remaining}) > 3
+
+
+def test_la_espera_de_arranque_no_depende_de_un_cooldown_largo():
+    # Con la frecuencia «normal» (cooldown de 6 a 15 min) un agente nuevo no debe quedarse callado minutos al entrar.
+    eng, _, _, clock = make_engine([])
+    eng.set_personas([persona(f"B{i}", cooldown_min_s=360, cooldown_max_s=900) for i in range(20)], stagger=True)
+    assert max(st.cooldown_until - clock() for st in eng.state.values()) <= 25
+    # y un cooldown mínimo corto manda sobre el tope
+    eng.set_personas([persona("C", cooldown_min_s=5, cooldown_max_s=9)], stagger=True)
+    assert eng.state["c"].cooldown_until - clock() <= 5
+    # un agente que ya estaba conserva su estado (no se reinicia su espera al reenviarse la lista)
+    before = eng.state["b0"].cooldown_until
+    eng.set_personas([persona(f"B{i}", cooldown_min_s=360, cooldown_max_s=900) for i in range(20)], stagger=True)
+    assert eng.state["b0"].cooldown_until == before
 
 
 # ---------------------------------------------------------------------------- anti-duplicación y salida

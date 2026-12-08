@@ -90,17 +90,20 @@ class Engine:
 
     # ------------------------------------------------------------------ personas
 
+    def _start_delay(self, p: Persona) -> float:
+        return min(p.cooldown_min_s, self.s.start_delay_max_s)
+
     def set_personas(self, personas: list[Persona], stagger: bool = True) -> None:
         self.personas = {p.id: p for p in personas}
         for p in personas:
             if p.id not in self.state:
                 # Arranque escalonado: nadie habla nada más conectar
-                start = self.rng.uniform(0, p.cooldown_min_s) if stagger else 0.0
+                start = self.rng.uniform(0, self._start_delay(p)) if stagger else 0.0
                 self.state[p.id] = AgentState(cooldown_until=self.clock() + start)
 
     def upsert_persona(self, p: Persona) -> None:
         self.personas[p.id] = p
-        self.state.setdefault(p.id, AgentState(cooldown_until=self.clock() + self.rng.uniform(0, p.cooldown_min_s)))
+        self.state.setdefault(p.id, AgentState(cooldown_until=self.clock() + self.rng.uniform(0, self._start_delay(p))))
 
     def remove_persona(self, agent_id: str) -> None:
         self.personas.pop(agent_id, None)

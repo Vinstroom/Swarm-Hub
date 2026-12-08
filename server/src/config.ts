@@ -25,6 +25,9 @@ export interface HubConfig {
   watchIntervalMs: number;
 }
 
+const UNDER_TEST = !!process.env.NODE_TEST_CONTEXT;
+const service = (env: string | undefined, fallback: string): string | null => (UNDER_TEST || env === '' ? null : (env ?? fallback));
+
 export function loadConfig(overrides: Partial<HubConfig> = {}): HubConfig {
   const dataDir = path.resolve(ROOT_DIR, process.env.HUB_DATA_DIR ?? 'data');
   const base: HubConfig = {
@@ -36,9 +39,11 @@ export function loadConfig(overrides: Partial<HubConfig> = {}): HubConfig {
     webDist: path.join(ROOT_DIR, 'web', 'dist'),
     donutUrlEnv: process.env.DONUT_URL || null,
     donutTokenEnv: process.env.DONUT_TOKEN || null,
-    listenUrl: process.env.HUB_LISTEN_URL === '' ? null : (process.env.HUB_LISTEN_URL ?? 'http://127.0.0.1:8791'),
-    agentsUrl: process.env.HUB_AGENTS_URL === '' ? null : (process.env.HUB_AGENTS_URL ?? 'http://127.0.0.1:8792'),
-    workerUrl: process.env.HUB_WORKER_URL === '' ? null : (process.env.HUB_WORKER_URL ?? 'http://127.0.0.1:8793'),
+    // Bajo `node --test` nunca se habla con los servicios reales (un test que sincronizaba personas le pisó la lista a
+    // Agents y dejó streams basura en Listen): solo se usan si el test pasa una URL explícita (normalmente un servidor falso).
+    listenUrl: service(process.env.HUB_LISTEN_URL, 'http://127.0.0.1:8791'),
+    agentsUrl: service(process.env.HUB_AGENTS_URL, 'http://127.0.0.1:8792'),
+    workerUrl: service(process.env.HUB_WORKER_URL, 'http://127.0.0.1:8793'),
     workerToken: process.env.WORKER_TOKEN || null,
     allowedOrigins: ['http://localhost:5173', 'http://127.0.0.1:5173'],
     reconcileIntervalMs: 30_000,

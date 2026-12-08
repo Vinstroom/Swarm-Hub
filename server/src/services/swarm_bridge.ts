@@ -3,7 +3,7 @@ import WebSocket from 'ws';
 import { nowIso, type Db } from '../db/db.ts';
 import type { EventBus } from '../lib/events.ts';
 import { errorMessage, HubError, sleep } from '../lib/util.ts';
-import { FREQUENCY_ORDER, FREQUENCY_PRESETS, type ChannelRow, type ChannelService, type Frequency, type Platform } from './channels.ts';
+import { FREQUENCY_ORDER, FREQUENCY_PRESETS, normalizeUrl, type ChannelRow, type ChannelService, type Frequency, type Platform } from './channels.ts';
 
 export interface BotLogRow {
   id: string;
@@ -610,7 +610,9 @@ export class SwarmBridge {
     const channel = msg.stream_id
       ? (this.#channels.byStreamId(msg.stream_id) ?? (swarm ? this.#channels.ensureForUrl(swarm.stream_url, msg.stream_id) : null))
       : null;
-    const wantsChat = isOutput && (swarm?.mode === 'browser_and_logs' || !!channel?.browser_batch_id);
+    // También participa un navegador abierto manualmente o desde otro lote si su URL activa es la del canal.
+    const directSession = isOutput && channel ? this.#activeChatSession(profile.id, channel.url) : null;
+    const wantsChat = isOutput && (swarm?.mode === 'browser_and_logs' || !!channel?.browser_batch_id || !!directSession);
 
     const createdAt = msg.created_at || msg.at || nowIso();
     const broadcastId = channel ? this.#channels.touch(channel.id, createdAt) : null;
@@ -648,7 +650,7 @@ export class SwarmBridge {
     // INSERT OR IGNORE evita volver a enviar una salida repetida tras una reconexión de Agents.
     if (!isOutput || !wantsChat || !Number(inserted.changes)) return;
     const customTarget = swarm?.target_selector
-      ? { selector: swarm.target_selector, urlMatch: this.#hostForUrl(swarm.stream_url) }
+      ? { selector: swarm.target_selector, urlMatch: this.#urlMatchFor(swarm.stream_url) }
       : null;
     void this.#deliverChat({
       logId,
@@ -656,6 +658,7 @@ export class SwarmBridge {
       channelId: channel?.id ?? null,
       batchId: swarm?.batch_id ?? channel?.browser_batch_id ?? null,
       streamId: msg.stream_id ?? null,
+      streamUrl: swarm?.stream_url ?? channel?.url ?? null,
       text: msg.text,
       delayMs: Math.max(0, msg.delay_ms ?? 0),
       target: customTarget ?? (channel ? chatTargetFor(channel.platform) : null),
@@ -696,9 +699,25 @@ export class SwarmBridge {
     }
   }
 
-  #hostForUrl(raw: string): string {
+  /** Sesión del perfil abierta en este canal, independientemente del lote que la haya lanzado. */
+  #activeChatSession(profileId: string, streamUrl: string | null): { id: string } | null {
+    if (!streamUrl) return null;
+    const session = this.#db
+      .prepare("SELECT id, target_url FROM browser_sessions WHERE profile_id = ? AND status = 'running'")
+      .get(profileId) as { id: string; target_url: string | null } | undefined;
+    if (!session?.target_url) return null;
     try {
-      return new URL(raw).hostname;
+      return normalizeUrl(session.target_url) === normalizeUrl(streamUrl) ? { id: session.id } : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Restringe la pestaña al directo concreto, no a cualquier página de la misma plataforma. */
+  #urlMatchFor(raw: string): string {
+    try {
+      const url = new URL(raw);
+      return `${url.hostname}${url.pathname.replace(/\/$/, '')}${url.search}`;
     } catch {
       return raw;
     }
@@ -711,6 +730,7 @@ export class SwarmBridge {
     channelId: string | null;
     batchId: string | null;
     streamId: string | null;
+    streamUrl: string | null;
     text: string;
     delayMs: number;
     target: ChatTarget | null;
@@ -731,15 +751,16 @@ export class SwarmBridge {
       if (!channelActive && !batchActive) throw new Error('La escucha se detuvo antes de enviar el mensaje');
       if (!this.#workerUrl) throw new Error('Swarm Worker no está configurado (HUB_WORKER_URL)');
       if (!job.target) throw new Error('No hay un selector de chat configurado para esta plataforma');
-      if (!job.batchId) throw new Error('El canal no tiene un lote de navegadores asociado');
 
       // El canal puede haber generado una salida mientras el lote todavía abre sus navegadores.
       const deadline = Date.now() + 60_000;
       let session: { id: string } | undefined;
       while (!session && Date.now() < deadline) {
-        session = this.#db
-          .prepare("SELECT id FROM browser_sessions WHERE profile_id = ? AND batch_id = ? AND status = 'running'")
-          .get(job.profileId, job.batchId) as { id: string } | undefined;
+        session = job.batchId
+          ? (this.#db
+              .prepare("SELECT id FROM browser_sessions WHERE profile_id = ? AND batch_id = ? AND status = 'running'")
+              .get(job.profileId, job.batchId) as { id: string } | undefined)
+          : (this.#activeChatSession(job.profileId, job.streamUrl) ?? undefined);
         if (!session) await sleep(500, signal);
       }
       if (!session) throw new Error('El perfil no tiene un navegador abierto en el canal');
@@ -760,7 +781,7 @@ export class SwarmBridge {
           jitter_ratio: 0.35,
           press_enter: true,
           clear_first: false,
-          url_match: job.target.urlMatch,
+          url_match: job.streamUrl ? this.#urlMatchFor(job.streamUrl) : job.target.urlMatch,
           timeout_ms: 15_000,
           max_attempts: 2,
         }),

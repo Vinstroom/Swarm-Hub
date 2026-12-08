@@ -85,6 +85,7 @@ Cualquier campo de `Settings` (`src/swarm_agents/config.py`) se puede fijar con 
 |---|---|---|
 | `AGENTS_GLOBAL_RPM` | 3 | Respuestas por minuto entre todos los agentes (red de seguridad: el ritmo real de cada perfil lo marcan sus cooldowns, que el Hub fija por canal) |
 | `AGENTS_MAX_RESPONDERS_PER_EVENT` | 2 | |
+| `AGENTS_START_DELAY_MAX_S` | 25 | Espera máxima al entrar un agente antes de poder responder (al azar entre 0 y esto, nunca más que su cooldown mínimo). Solo escalona las entradas; el ritmo entre mensajes lo marca el cooldown |
 | `AGENTS_PILE_ON_WINDOW_S` / `AGENTS_PILE_ON_FACTOR` | 8 / 0.5 | Baja la probabilidad si otro bot acaba de hablar |
 | `AGENTS_DEDUP_SIZE` / `AGENTS_DEDUP_THRESHOLD` | 50 / 0.55 | Ring anti-duplicación |
 | `AGENTS_STYLE_RULES` | `true` | Añade al prompt de **todos** los agentes las reglas de estilo (minúsculas, sin «che», errata ocasional) |
@@ -104,6 +105,6 @@ con el modelo real y tus personalidades: `uv run python dev/style_check.py [--co
 ## Tests
 
 ```bash
-uv run pytest -q     # 40 tests: probabilidad, cooldowns, límite global, reservas concurrentes, anti-duplicación,
+uv run pytest -q     # 41 tests: probabilidad, cooldowns, límite global, reservas concurrentes, anti-duplicación,
                      # prompt, estilo de chat, contexto de canal, cliente Mistral (HTTP simulado) e integración con un Listen simulado
 ```
