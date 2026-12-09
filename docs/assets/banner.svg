@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="360" viewBox="0 0 1280 360" role="img" aria-label="Swarm Hub">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#070a14"/>
+      <stop offset="0.55" stop-color="#0d1226"/>
+      <stop offset="1" stop-color="#1a0f2e"/>
+    </linearGradient>
+    <linearGradient id="title" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#7dd3fc"/>
+      <stop offset="0.5" stop-color="#a78bfa"/>
+      <stop offset="1" stop-color="#f472b6"/>
+    </linearGradient>
+    <radialGradient id="core" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#c4b5fd"/>
+      <stop offset="0.45" stop-color="#7c3aed"/>
+      <stop offset="1" stop-color="#7c3aed" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#7c3aed" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#7c3aed" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M32 0H0V32" fill="none" stroke="#ffffff" stroke-opacity="0.035" stroke-width="1"/>
+    </pattern>
+    <style>
+      .orbit  { fill: none; stroke: #a78bfa; stroke-opacity: .18; stroke-dasharray: 2 7; }
+      .link   { stroke: #7dd3fc; stroke-opacity: .35; stroke-width: 1.2; stroke-dasharray: 4 6; animation: flow 2.4s linear infinite; }
+      .spin-a { transform-origin: 300px 180px; animation: spin 26s linear infinite; }
+      .spin-b { transform-origin: 300px 180px; animation: spin 40s linear infinite reverse; }
+      .pulse  { transform-origin: 300px 180px; animation: pulse 3.2s ease-in-out infinite; }
+      .blink  { animation: blink 2.8s ease-in-out infinite; }
+      .b2 { animation-delay: .7s } .b3 { animation-delay: 1.4s } .b4 { animation-delay: 2.1s }
+      @keyframes spin  { to { transform: rotate(360deg) } }
+      @keyframes flow  { to { stroke-dashoffset: -20 } }
+      @keyframes pulse { 0%,100% { transform: scale(1); opacity: .9 } 50% { transform: scale(1.12); opacity: 1 } }
+      @keyframes blink { 0%,100% { opacity: .35 } 50% { opacity: 1 } }
+      text { font-family: "Segoe UI", Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; }
+      .mono { font-family: "Cascadia Code", "JetBrains Mono", Consolas, "SFMono-Regular", Menlo, monospace; }
+    </style>
+  </defs>
+
+  <rect width="1280" height="360" rx="18" fill="url(#bg)"/>
+  <rect width="1280" height="360" rx="18" fill="url(#grid)"/>
+  <circle cx="300" cy="180" r="170" fill="url(#glow)"/>
+
+  <!-- orbits -->
+  <circle class="orbit" cx="300" cy="180" r="78"/>
+  <circle class="orbit" cx="300" cy="180" r="128"/>
+
+  <!-- inner swarm -->
+  <g class="spin-a">
+    <line class="link" x1="300" y1="180" x2="378" y2="180"/>
+    <line class="link" x1="300" y1="180" x2="261" y2="112"/>
+    <line class="link" x1="300" y1="180" x2="261" y2="248"/>
+    <circle cx="378" cy="180" r="7" fill="#7dd3fc"/>
+    <circle cx="261" cy="112" r="7" fill="#a78bfa"/>
+    <circle cx="261" cy="248" r="7" fill="#f472b6"/>
+  </g>
+
+  <!-- outer swarm -->
+  <g class="spin-b">
+    <line class="link" x1="300" y1="180" x2="428" y2="180"/>
+    <line class="link" x1="300" y1="180" x2="236" y2="69"/>
+    <line class="link" x1="300" y1="180" x2="236" y2="291"/>
+    <line class="link" x1="300" y1="180" x2="172" y2="180"/>
+    <line class="link" x1="300" y1="180" x2="364" y2="69"/>
+    <line class="link" x1="300" y1="180" x2="364" y2="291"/>
+    <g fill="#0d1226" stroke-width="2">
+      <rect x="418" y="170" width="20" height="20" rx="5" stroke="#7dd3fc"/>
+      <rect x="226" y="59"  width="20" height="20" rx="5" stroke="#a78bfa"/>
+      <rect x="226" y="281" width="20" height="20" rx="5" stroke="#f472b6"/>
+      <rect x="162" y="170" width="20" height="20" rx="5" stroke="#34d399"/>
+      <rect x="354" y="59"  width="20" height="20" rx="5" stroke="#fbbf24"/>
+      <rect x="354" y="281" width="20" height="20" rx="5" stroke="#7dd3fc"/>
+    </g>
+  </g>
+
+  <!-- core -->
+  <circle class="pulse" cx="300" cy="180" r="34" fill="url(#core)"/>
+  <polygon points="300,160 317,170 317,190 300,200 283,190 283,170" fill="#0d1226" stroke="#e9d5ff" stroke-width="2"/>
+  <circle cx="300" cy="180" r="5" fill="#e9d5ff"/>
+
+  <!-- wordmark -->
+  <text x="520" y="168" font-size="84" font-weight="800" letter-spacing="-2" fill="url(#title)">Swarm Hub</text>
+  <text x="524" y="212" font-size="22" fill="#cbd5e1">Local-first orchestration for isolated browser profiles,</text>
+  <text x="524" y="242" font-size="22" fill="#cbd5e1">live stream transcription and AI chat personas.</text>
+
+  <!-- service chips -->
+  <g class="mono" font-size="14">
+    <g class="blink">
+      <circle cx="530" cy="290" r="4" fill="#34d399"/>
+      <text x="542" y="295" fill="#94a3b8">hub<tspan fill="#475569">:8790</tspan></text>
+    </g>
+    <g class="blink b2">
+      <circle cx="650" cy="290" r="4" fill="#7dd3fc"/>
+      <text x="662" y="295" fill="#94a3b8">listen<tspan fill="#475569">:8791</tspan></text>
+    </g>
+    <g class="blink b3">
+      <circle cx="796" cy="290" r="4" fill="#a78bfa"/>
+      <text x="808" y="295" fill="#94a3b8">agents<tspan fill="#475569">:8792</tspan></text>
+    </g>
+    <g class="blink b4">
+      <circle cx="942" cy="290" r="4" fill="#f472b6"/>
+      <text x="954" y="295" fill="#94a3b8">worker<tspan fill="#475569">:8793</tspan></text>
+    </g>
+  </g>
+</svg>
