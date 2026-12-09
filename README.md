@@ -139,5 +139,7 @@ pnpm typecheck
 
 ## Licencias
 
+Swarm Hub se distribuye bajo la licencia [MIT](LICENSE).
+
 Donut Browser es AGPL‑3.0 y Wayfern tiene sus propios términos. Swarm Hub solo habla con Donut por su API HTTP
 local y no incluye ni modifica su código.
